@@ -21,6 +21,35 @@ fn run_with(
     Command::new(executable).args(args).output()
 }
 
+fn configure_tls(
+    application: &std::path::Path,
+    document: &mut serde_json::Value,
+) -> Result<reqwest::Certificate, Box<dyn std::error::Error>> {
+    let key = rcgen::KeyPair::generate()?;
+    let certificate = rcgen::CertificateParams::new(vec!["127.0.0.1".into()])?.self_signed(&key)?;
+    let secrets = application.join("secrets");
+    std::fs::create_dir(&secrets)?;
+    private::directory(&secrets)?;
+    let certificate_file = secrets.join("certificate.pem");
+    let private_key_file = secrets.join("private-key.pem");
+    std::fs::write(&certificate_file, certificate.pem())?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    use std::io::Write;
+    options
+        .open(&private_key_file)?
+        .write_all(key.serialize_pem().as_bytes())?;
+    document["environment"] = "development".into();
+    document["certificate_file"] = certificate_file.to_str().ok_or("certificate")?.into();
+    document["private_key_file"] = private_key_file.to_str().ok_or("private key")?.into();
+    Ok(reqwest::Certificate::from_der(certificate.der())?)
+}
+
 struct SupervisorGuard {
     process: std::process::Child,
     configuration: std::path::PathBuf,
@@ -142,11 +171,12 @@ async fn developer_library_and_soulseek_account_changes_restart_both_real_childr
     let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
     let address = socket.local_addr()?;
     drop(socket);
-    let origin = format!("http://{address}");
+    let origin = format!("https://{address}");
     let mut document: serde_json::Value = serde_json::from_slice(&std::fs::read(&configuration)?)?;
     document["listen"] = address.to_string().into();
     document["origin"] = origin.clone().into();
     document["browser_assets"] = assets.to_str().ok_or("assets")?.into();
+    let certificate = configure_tls(&application, &mut document)?;
     std::fs::write(&configuration, serde_json::to_vec(&document)?)?;
     let media = fixture.path().join("new-primary");
     std::fs::create_dir(&media)?;
@@ -182,6 +212,8 @@ async fn developer_library_and_soulseek_account_changes_restart_both_real_childr
     domus::infrastructure::tls::initialize_crypto()?;
     let client = reqwest::Client::builder()
         .no_proxy()
+        .https_only(true)
+        .tls_certs_only([certificate])
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(15))
         .build()?;
@@ -311,24 +343,24 @@ async fn developer_library_and_soulseek_account_changes_restart_both_real_childr
         "username":username,
         "password":password
     });
-    let account_endpoint = format!("{origin}/api/system/soulseek-account/changes");
+    let changes_url = format!("{origin}/api/system/soulseek-account/changes");
     let rejected = client
-        .post(&account_endpoint)
+        .post(&changes_url)
         .header("origin", &origin)
         .json(&account_request)
         .send()
         .await?;
     assert_eq!(rejected.status(), reqwest::StatusCode::FORBIDDEN);
     let rejected = client
-        .post(&account_endpoint)
-        .header("origin", "http://invalid.example")
+        .post(&changes_url)
+        .header("origin", "https://invalid.example")
         .header("x-domus-csrf", "1")
         .json(&account_request)
         .send()
         .await?;
     assert_eq!(rejected.status(), reqwest::StatusCode::FORBIDDEN);
     let account: serde_json::Value = client
-        .post(&account_endpoint)
+        .post(&changes_url)
         .header("origin", &origin)
         .header("x-domus-csrf", "1")
         .json(&account_request)
@@ -341,11 +373,11 @@ async fn developer_library_and_soulseek_account_changes_restart_both_real_childr
     let account_response = account.to_string();
     assert!(!account_response.contains(&username));
     assert!(!account_response.contains(&password));
-    let account_id = account["id"].as_i64().ok_or("account ID")?;
+    let change_id = account["id"].as_i64().ok_or("account change ID")?;
     assert!(
         domus::infrastructure::server::developer::control(
             &configuration,
-            &format!("account:{}", account_id + 1),
+            &format!("account:{}", change_id + 1),
         )
         .await
         .is_err()
@@ -355,7 +387,7 @@ async fn developer_library_and_soulseek_account_changes_restart_both_real_childr
         current["processes"]
     );
     let response = client
-        .post(format!("{account_endpoint}/{account_id}/activate"))
+        .post(format!("{changes_url}/{change_id}/activate"))
         .header("origin", &origin)
         .header("x-domus-csrf", "1")
         .json(&serde_json::json!({}))
@@ -380,7 +412,7 @@ async fn developer_library_and_soulseek_account_changes_restart_both_real_childr
         );
     }
     let result: serde_json::Value = client
-        .get(format!("{account_endpoint}/{account_id}"))
+        .get(format!("{changes_url}/{change_id}"))
         .header("origin", &origin)
         .send()
         .await?
@@ -446,24 +478,7 @@ fn real_processes(https: bool) -> Result<(), Box<dyn std::error::Error>> {
     document["listen"] = address.to_string().into();
     document["origin"] = format!("{}://{address}", if https { "https" } else { "http" }).into();
     if https {
-        let key = rcgen::KeyPair::generate()?;
-        let certificate =
-            rcgen::CertificateParams::new(vec!["127.0.0.1".into()])?.self_signed(&key)?;
-        let secrets = application.join("secrets");
-        std::fs::create_dir(&secrets)?;
-        private::directory(&secrets)?;
-        let certificate_file = secrets.join("certificate.pem");
-        let private_key_file = secrets.join("private-key.pem");
-        std::fs::write(&certificate_file, certificate.pem())?;
-        std::fs::write(&private_key_file, key.serialize_pem())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&private_key_file, std::fs::Permissions::from_mode(0o600))?;
-        }
-        document["environment"] = "development".into();
-        document["certificate_file"] = certificate_file.to_str().ok_or("certificate")?.into();
-        document["private_key_file"] = private_key_file.to_str().ok_or("private key")?.into();
+        configure_tls(&application, &mut document)?;
     }
     document["browser_assets"] = assets.to_str().ok_or("assets")?.into();
     std::fs::write(&path, serde_json::to_vec(&document)?)?;

@@ -325,12 +325,16 @@ pub(crate) fn notices(root: &Path, target: &str, compiler: Option<&Path>) -> Res
             }
             let version = versions[0].as_str().ok_or("frontend version missing")?;
             let source = Path::new(paths[0].as_str().ok_or("frontend package path missing")?);
-            if notice_files(
-                source,
-                &root.join("frontend").join(format!("{name}-{version}")),
-            )? == 0
-            {
-                return Err(format!("frontend distribution notice missing for {name}").into());
+            let destination = root.join("frontend").join(format!("{name}-{version}"));
+            if notice_files(source, &destination)? == 0 {
+                if matches!(name, "@headless-tree/core" | "@headless-tree/react")
+                    && version == "1.8.1"
+                    && package["license"] == "MIT"
+                {
+                    copy(Path::new("third_party/headless-tree-1.8.1"), &destination)?;
+                } else {
+                    return Err(format!("frontend distribution notice missing for {name}").into());
+                }
             }
             index.push(serde_json::json!({
                 "ecosystem":"frontend", "name":name, "version":version, "license":package["license"]

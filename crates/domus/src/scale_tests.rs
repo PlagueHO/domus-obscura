@@ -131,6 +131,7 @@ pub(crate) fn line(reader: &mut impl BufRead) -> Result<Value> {
 /// One checkpoint per worker process, after actual durable directory completion.
 /// A lost controller releases the gate and requests normal lifecycle draining.
 struct Checkpoint {
+    location_id: i64,
     remaining: AtomicUsize,
     released: Mutex<bool>,
     changed: Condvar,
@@ -144,6 +145,9 @@ pub(crate) fn directory_completed(claim: &ScanClaim) -> Result<()> {
     let Some(checkpoint) = CHECKPOINT.get() else {
         return Ok(());
     };
+    if claim.location != checkpoint.location_id {
+        return Ok(());
+    }
     if checkpoint
         .remaining
         .try_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1))
@@ -734,6 +738,7 @@ fn run_host(command: &Command, reader: &mut impl BufRead, channel: Channel) -> T
     if command.role == "worker" && command.checkpoint {
         CHECKPOINT
             .set(Arc::new(Checkpoint {
+                location_id: fixture.location_id,
                 remaining: AtomicUsize::new(2),
                 released: Mutex::new(false),
                 changed: Condvar::new(),

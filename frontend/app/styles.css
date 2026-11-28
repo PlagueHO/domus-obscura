@@ -448,7 +448,7 @@
   padding: 8px 20px;
 }
 .tray-bar h2 {
-  font-size: 15px;
+  font-size: var(--fs-card-heading);
   margin: 0;
   white-space: nowrap;
 }
@@ -2734,7 +2734,7 @@ footer {
     padding: 10px 12px;
   }
   .tray-bar h2 {
-    font-size: 0.85rem;
+    font-size: calc(0.85 * var(--fs-card-heading));
   }
   .tray-bar .button {
     flex-shrink: 0;
@@ -3062,6 +3062,7 @@ p.subcard-note,
 :root {
   --fs-body: 13px;
   --fs-meta: 12px;
+  --fs-card-heading: 15px;
   --fs-heading: 20px;
   --space-1: 4px;
   --space-2: 8px;

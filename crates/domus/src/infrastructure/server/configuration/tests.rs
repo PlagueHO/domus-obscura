@@ -41,15 +41,22 @@ impl Fixture {
             )?;
         }
         let path = root.join("configuration.json");
-        std::fs::write(
-            &path,
-            serde_json::to_vec(&json!({
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        serde_json::to_writer(
+            options.open(&path)?,
+            &json!({
                 "environment": "development", "system_settings_read_only": read_only,
                 "storage": StorageConfiguration::inspect_initial(root, &crate::domain::LibraryPath::parse("")?)?,
                 "database": database, "listen": "127.0.0.1:8443",
                 "origin": "https://localhost:8443", "certificate_file": root.join("certificate.pem"),
                 "private_key_file": root.join("hidden-key.pem")
-            }))?,
+            }),
         )?;
         let (source, _, _) = ConfigurationService::load(&path)?;
         Ok(Self {

@@ -949,7 +949,8 @@ def run_profile(args, settings):
         progress = until("worker", "scan_progress")
         before = one("inspect")
         scan = before["locations"][0]["scans"][0]
-        require(scan["id"] == progress["scan_id"] and scan["pending_directories"] > 0,
+        require(before["locations"][0]["location"]["id"] == progress["location_id"]
+                and scan["id"] == progress["scan_id"] and scan["pending_directories"] > 0,
                 "recovery checkpoint has no durable unfinished frontier")
         monitor.phase = "restart"
         if forced:
