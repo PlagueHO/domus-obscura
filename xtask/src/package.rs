@@ -325,7 +325,11 @@ pub(crate) fn notices(root: &Path, target: &str, compiler: Option<&Path>) -> Res
             }
             let version = versions[0].as_str().ok_or("frontend version missing")?;
             let source = Path::new(paths[0].as_str().ok_or("frontend package path missing")?);
-            let destination = root.join("frontend").join(format!("{name}-{version}"));
+            // Keep the scope as a directory; NSIS payload paths do not allow '@'.
+            let directory_name = name.strip_prefix('@').unwrap_or(name);
+            let destination = root
+                .join("frontend")
+                .join(format!("{directory_name}-{version}"));
             if notice_files(source, &destination)? == 0 {
                 if matches!(name, "@headless-tree/core" | "@headless-tree/react")
                     && version == "1.8.1"

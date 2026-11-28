@@ -56,6 +56,8 @@ migrations, operator helpers, notices, and a hashed manifest. Both file-id
 licenses and patch provenance are retained. Dependency notices are collected
 from resolved source packages, not license names alone. Independent distribution
 review remains #26. Missing source notices block package completion.
+Scoped frontend notice paths omit the leading `@` to meet installer path rules.
+The component index retains each exact package name and version.
 
 Some published dependency archives omit their license files.
 `third_party/windows-distribution-dependencies/sources.json` binds supplemental
