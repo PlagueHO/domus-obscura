@@ -27,7 +27,7 @@ describe("system library settings", () => {
     expect(markup).toContain("&lt;Album Artist&gt;");
     expect(markup).toContain("&lt;Title&gt;.&lt;ext&gt;");
     expect(markup).not.toContain("<form");
-    expect(markup).not.toContain("Save system output settings");
+    expect(markup).not.toContain("Save output settings");
   });
 
   it.each([
@@ -44,7 +44,7 @@ describe("system library settings", () => {
   it("enables typed editing only with explicit permission", () => {
     const markup = render({ policy: { read_only: false } });
     expect(markup).toContain("<form");
-    expect(markup).toContain("Save system output settings");
+    expect(markup).toContain("Save output settings");
     expect(markup).toContain("Manage the application and shared Music library.");
     expect(markup).toContain("These settings apply to the shared library.");
     expect(markup).toContain("400 × 400 px · Recommended");

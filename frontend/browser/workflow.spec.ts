@@ -882,7 +882,7 @@ test("tag rules freeze exact album review and keep approval separate from local 
   await expect(page.getByRole("combobox", { name: "Copyright mode", exact: true })).toHaveCount(0);
   await page.getByRole("combobox", { name: "Composer action", exact: true }).selectOption("update");
   await page.getByRole("textbox", { name: /^Composer value/ }).fill("  Exact composer  ");
-  await page.getByRole("button", { name: "Save system output settings" }).click();
+  await page.getByRole("button", { name: "Save output settings" }).click();
   await expect(page.getByText("Output policy saved.", { exact: false })).toBeVisible();
   await selectAlbums(page);
   await expect(
@@ -960,7 +960,7 @@ test("settings panes scroll independently and keep navigation in view", async ({
   const picker = dialog.getByRole("combobox", { name: "Settings section", exact: true });
   const content = dialog.getByRole("region", { name: "Settings content" });
   const footer = dialog.getByRole("group", { name: "Settings save actions" });
-  const save = footer.getByRole("button", { name: "Save system output settings" });
+  const save = footer.getByRole("button", { name: "Save output settings" });
   const scrollTop = (pane: typeof content) => pane.evaluate((element) => element.scrollTop);
   const bounds = await dialog.boundingBox();
   expect(bounds?.height).toBeCloseTo(360);
@@ -1055,7 +1055,7 @@ test("settings policy is version-bound and read-only; keyboard and reduced motio
   await expect(rows.first()).toBeVisible();
   const toggle = rows.first();
   const wasChecked = await toggle.isChecked();
-  const save = page.getByRole("button", { name: "Save system output settings" });
+  const save = page.getByRole("button", { name: "Save output settings" });
   await expect(save).toBeDisabled();
   await toggle.press("Space");
   await expect(toggle).toBeChecked({ checked: !wasChecked });

@@ -955,7 +955,7 @@ function SystemOutputForm({
         disabled={saving || !dirty || !validAudio}
         busy={command.busy}
       >
-        Save system output settings
+        Save output settings
       </SettingsSaveButton>
     </form>
   );
