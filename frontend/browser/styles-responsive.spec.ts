@@ -91,11 +91,13 @@ test("narrow tray overrides win the cascade and reserve the collapsed height", a
   }
 });
 
-test("desktop tray keeps its incumbent typography and rail layout", async ({ page }, testInfo) => {
+test("desktop tray uses the compact heading and keeps its rail layout", async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "Desktop stylesheet checks");
   await collapsedTray(page, 2, 25);
   await expect(page.locator(".tray-bar")).toHaveCSS("flex-wrap", "wrap");
-  await expect(page.locator(".tray-bar h2")).toHaveCSS("font-size", "22px");
+  await expect(page.locator(".tray-bar h2")).toHaveCSS("font-size", "15px");
   await expect(page.locator(".step-rail")).toHaveCSS("flex-basis", "320px");
   await expect(page.locator(".tray-spacer")).toHaveCSS("height", "84px");
   await expect(page.locator(".step-rail li").first()).toHaveCSS("padding-left", "10px");
