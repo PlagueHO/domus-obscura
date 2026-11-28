@@ -1281,10 +1281,7 @@ mod tests {
         configuration.providers[0].boundary = replacement;
         assert_eq!(configuration.selection_digest()?, digest);
         let client = FilesystemClient::new(configuration.clone(), "b".repeat(64))?;
-        assert!(matches!(
-            client.open("state", StorageRole::State),
-            Err(Error::Conflict(message)) if message.contains("overlap")
-        ));
+        assert!(client.open("state", StorageRole::State).is_err());
         configuration.roots[0].binding_revision += 1;
         assert_ne!(configuration.selection_digest()?, digest);
         Ok(())
@@ -1376,7 +1373,10 @@ mod tests {
             DirectoryExpectation::inspect(boundary, &LibraryPath::parse("state/child")?)?.0;
         assure(&mut configuration)?;
         let client = FilesystemClient::new(configuration, "a".repeat(64))?;
-        assert!(client.open("state", StorageRole::State).is_err());
+        assert!(matches!(
+            client.open("state", StorageRole::State),
+            Err(Error::Conflict(message)) if message.contains("overlap")
+        ));
         Ok(())
     }
 
