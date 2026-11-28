@@ -877,7 +877,7 @@ impl FilesystemClient {
                         && selected.role != StorageRole::Media))
             {
                 return Err(Error::Conflict(
-                    "This folder contains, or is inside, another Domus folder such as application storage or another library. Choose a separate folder.".into(),
+                    "This folder overlaps another Domus folder, such as application storage or another library. Choose a separate folder.".into(),
                 ));
             }
             if selected.expected.profile == other.expected.profile
@@ -896,7 +896,7 @@ impl FilesystemClient {
                 ))
             {
                 return Err(Error::Conflict(
-                    "This folder is the same as, or inside, another Domus folder. Choose a separate folder.".into(),
+                    "This folder overlaps another Domus folder on the filesystem. Choose a separate folder.".into(),
                 ));
             }
             let same_filesystem = |root: &StorageRoot| {
@@ -1281,7 +1281,10 @@ mod tests {
         configuration.providers[0].boundary = replacement;
         assert_eq!(configuration.selection_digest()?, digest);
         let client = FilesystemClient::new(configuration.clone(), "b".repeat(64))?;
-        assert!(client.open("state", StorageRole::State).is_err());
+        assert!(matches!(
+            client.open("state", StorageRole::State),
+            Err(Error::Conflict(message)) if message.contains("overlap")
+        ));
         configuration.roots[0].binding_revision += 1;
         assert_ne!(configuration.selection_digest()?, digest);
         Ok(())
