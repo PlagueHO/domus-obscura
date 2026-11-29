@@ -331,6 +331,12 @@ There are no session creation/archive triggers. The fresh-setup shortcuts still
 require prior target review and separate operator approval for their effects.
 Local environment selectors must be available to the app's script process.
 
+Task names use `Category: Action`, grouped under Native, Docker, and Workspace.
+Use **Workspace: Check repository** for automated checks. Use
+**Native: Build application**, then **Native: Run application** for the real
+application. If it is already running, use **Native: Restart application safely**.
+These labels do not change commands, local state selectors, or approval rules.
+
 Configuration and URL detection follow the
 [official Copilot repository reference](https://docs.github.com/copilot/reference/github-copilot-app-reference/repository-configuration).
 Docker requirements follow the

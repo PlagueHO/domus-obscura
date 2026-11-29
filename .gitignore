@@ -1,5 +1,6 @@
 /target/
 /artifacts/
+/crates/domus/.scale-test-*/
 **/node_modules/
 **/dist/
 *.db

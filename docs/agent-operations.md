@@ -692,6 +692,15 @@ remain separate. Full capacity, longer backoff and manual pauses return an
 explicit error. Retrying admission before any network effect is not permission
 to retry a failed request.
 
+Ordinary database work admits at most 32 waiting or dispatched operations per
+service host. At most four are dispatched to blocking tasks, with Store access
+serialized by its mutex. Admission waits asynchronously for a dispatch slot for
+at most five seconds. Full admission capacity or an expired wait returns an
+explicit busy error without running or retrying the callback. Cancellation before
+dispatch releases admission capacity. Both permits remain held until dispatched
+work ends, even if its caller disconnects. Started provider completion bypasses
+ordinary admission so its durable response can still be saved.
+
 Provider headers save the longest `Retry-After` before body processing. Preserve
 that interval through timeout, cancellation, body/cache failure and owner exit.
 The permit also retains observed headers so completion cannot shorten the delay

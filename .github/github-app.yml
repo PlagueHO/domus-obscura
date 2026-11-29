@@ -1,43 +1,43 @@
 scripts:
-  - name: Native prerequisites
+  - name: "Native: Check prerequisites"
     command: node scripts/developer-command.mjs dev-doctor
-  - name: Inspect native configuration
+  - name: "Native: Inspect configuration"
     command: node scripts/developer-command.mjs dev-inspect
-  - name: Create fresh native setup (review targets first)
+  - name: "Native: Create fresh setup (review targets first)"
     command: node scripts/developer-command.mjs dev-setup --confirm-fresh
-  - name: Build real application
+  - name: "Native: Build application"
     command: node scripts/developer-command.mjs dev-build
-  - name: Run real native application
+  - name: "Native: Run application"
     command: node scripts/developer-command.mjs dev-run
-  - name: Stop native application safely
+  - name: "Native: Stop application safely"
     command: node scripts/developer-command.mjs dev-stop
-  - name: Restart native application safely
+  - name: "Native: Restart application safely"
     command: node scripts/developer-command.mjs dev-restart
-  - name: Native application status
+  - name: "Native: Application status"
     command: node scripts/developer-command.mjs dev-status
-  - name: Native application logs
+  - name: "Native: Application logs"
     command: node scripts/developer-command.mjs dev-logs
-  - name: Docker prerequisites
+  - name: "Docker: Check prerequisites"
     command: node scripts/developer-command.mjs dev-docker-doctor
-  - name: Create fresh Docker setup (review volume first)
+  - name: "Docker: Create fresh setup (review volume first)"
     command: node scripts/developer-command.mjs dev-docker-setup --confirm-fresh
-  - name: Build Docker image
+  - name: "Docker: Build image"
     command: node scripts/developer-command.mjs docker-build
-  - name: Run real Docker application
+  - name: "Docker: Run application"
     command: node scripts/developer-command.mjs dev-docker-run
-  - name: Stop Docker application safely
+  - name: "Docker: Stop application safely"
     command: node scripts/developer-command.mjs dev-docker-stop
-  - name: Restart Docker application safely
+  - name: "Docker: Restart application safely"
     command: node scripts/developer-command.mjs dev-docker-restart
-  - name: Docker application status
+  - name: "Docker: Application status"
     command: node scripts/developer-command.mjs dev-docker-status
-  - name: Docker application logs
+  - name: "Docker: Application logs"
     command: node scripts/developer-command.mjs dev-docker-logs
-  - name: Check repository
-    command: node scripts/developer-command.mjs check
-  - name: Test developer lifecycle
-    command: node scripts/developer-command.mjs test developer
-  - name: Check isolated Docker workflows
+  - name: "Docker: Check isolated workflows"
     command: node scripts/developer-command.mjs docker-check
+  - name: "Workspace: Check repository"
+    command: node scripts/developer-command.mjs check
+  - name: "Workspace: Test developer lifecycle"
+    command: node scripts/developer-command.mjs test developer
 server_ready_pattern: '^Domus ready:\s+(https?://\S+)\s*$'
 auto_open_in_browser: true
