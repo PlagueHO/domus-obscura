@@ -13,7 +13,7 @@ use futures_util::future::BoxFuture;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, TryAcquireError};
 
 /// One operation has a total bounded admission wait, including CAA redirects.
 /// This does not grant network authority; only CatalogPermit can do that.
@@ -81,6 +81,7 @@ impl Drop for CancelPending {
 #[derive(Clone)]
 pub(crate) struct ServiceStore {
     store: Arc<Mutex<Store>>,
+    admission: Arc<Semaphore>,
     slots: Arc<Semaphore>,
 }
 
@@ -88,21 +89,33 @@ impl ServiceStore {
     pub(crate) fn new(store: Store) -> Self {
         Self {
             store: Arc::new(Mutex::new(store)),
+            admission: Arc::new(Semaphore::new(32)),
             slots: Arc::new(Semaphore::new(4)),
         }
     }
 
+    /// Wait for dispatch without blocking an executor thread. Both capacity
+    /// permits stay with dispatched work even if its caller disconnects.
     pub(crate) async fn run<T: Send + 'static>(
         &self,
         operation: impl FnOnce(&mut Store) -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        let permit = self
-            .slots
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| Error::Busy("database is busy; retry later"))?;
+        let admission =
+            self.admission
+                .clone()
+                .try_acquire_owned()
+                .map_err(|error| match error {
+                    TryAcquireError::NoPermits => Error::Busy("database is busy; retry later"),
+                    TryAcquireError::Closed => Error::Internal("database admission closed"),
+                })?;
+        let permit =
+            tokio::time::timeout(Duration::from_secs(5), self.slots.clone().acquire_owned())
+                .await
+                .map_err(|_| Error::Busy("database is busy; retry later"))?;
+        let permit = permit.map_err(|_| Error::Internal("database dispatch closed"))?;
         let store = self.store.clone();
         tokio::task::spawn_blocking(move || {
+            let _admission = admission;
             let _permit = permit;
             let mut store = store
                 .lock()
@@ -903,12 +916,145 @@ mod provider_wait_tests {
     }
 
     #[tokio::test]
+    async fn database_admission_waits_for_a_short_burst_without_retrying() -> Result<()> {
+        let root = crate::infrastructure::permissions::private_test_directory()?;
+        let database = ServiceStore::new(Store::open(&root.path().join("state.db"))?);
+        let slots = database
+            .slots
+            .acquire_many(4)
+            .await
+            .map_err(|_| Error::Internal("test semaphore closed"))?;
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let observed = calls.clone();
+        let operation = database.run(move |store| {
+            observed.fetch_add(1, Ordering::AcqRel);
+            store.catalog_status()
+        });
+        tokio::pin!(operation);
+        assert!(futures_util::poll!(operation.as_mut()).is_pending());
+        assert_eq!(calls.load(Ordering::Acquire), 0);
+        drop(slots);
+        operation.await?;
+        assert_eq!(calls.load(Ordering::Acquire), 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn database_admission_bounds_and_cancels_waiting_work() -> Result<()> {
+        let root = crate::infrastructure::permissions::private_test_directory()?;
+        let database = ServiceStore::new(Store::open(&root.path().join("state.db"))?);
+        let slots = database
+            .slots
+            .acquire_many(4)
+            .await
+            .map_err(|_| Error::Internal("test semaphore closed"))?;
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut waiting = (0..32)
+            .map(|_| {
+                let observed = calls.clone();
+                Box::pin(database.run(move |_| {
+                    observed.fetch_add(1, Ordering::AcqRel);
+                    Ok(())
+                }))
+            })
+            .collect::<Vec<_>>();
+        for operation in &mut waiting {
+            assert!(futures_util::poll!(operation.as_mut()).is_pending());
+        }
+        assert!(matches!(
+            database.run(|_| Ok(())).await,
+            Err(Error::Busy(_))
+        ));
+        waiting.clear();
+        assert_eq!(database.admission.available_permits(), 32);
+        drop(slots);
+        database.run(|_| Ok(())).await?;
+        assert_eq!(calls.load(Ordering::Acquire), 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn database_admission_timeout_releases_capacity_without_running_work() -> Result<()> {
+        let root = crate::infrastructure::permissions::private_test_directory()?;
+        let database = ServiceStore::new(Store::open(&root.path().join("state.db"))?);
+        let slots = database
+            .slots
+            .acquire_many(4)
+            .await
+            .map_err(|_| Error::Internal("test semaphore closed"))?;
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let observed = calls.clone();
+        let started = Instant::now();
+        let result = tokio::time::timeout(
+            Duration::from_secs(10),
+            database.run(move |_| {
+                observed.fetch_add(1, Ordering::AcqRel);
+                Ok(())
+            }),
+        )
+        .await
+        .map_err(|_| Error::Internal("database admission did not time out"))?;
+        assert!(matches!(result, Err(Error::Busy(_))));
+        assert!(started.elapsed() >= Duration::from_secs(5));
+        assert_eq!(database.admission.available_permits(), 32);
+        drop(slots);
+        database.run(|_| Ok(())).await?;
+        assert_eq!(calls.load(Ordering::Acquire), 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn database_admission_holds_capacity_after_dispatched_caller_cancels() -> Result<()> {
+        let root = crate::infrastructure::permissions::private_test_directory()?;
+        let database = ServiceStore::new(Store::open(&root.path().join("state.db"))?);
+        let (started, started_rx) = tokio::sync::oneshot::channel();
+        let (release, release_rx) = std::sync::mpsc::channel();
+        let work = database.clone();
+        let task = tokio::spawn(async move {
+            work.run(move |_| {
+                started
+                    .send(())
+                    .map_err(|_| Error::Internal("test caller disconnected"))?;
+                release_rx
+                    .recv_timeout(Duration::from_secs(10))
+                    .map_err(|_| Error::Internal("test work was not released"))?;
+                Ok(())
+            })
+            .await
+        });
+        started_rx
+            .await
+            .map_err(|_| Error::Internal("test work did not start"))?;
+        task.abort();
+        assert!(task.await.is_err_and(|error| error.is_cancelled()));
+        assert_eq!(database.admission.available_permits(), 31);
+        assert_eq!(database.slots.available_permits(), 3);
+        release
+            .send(())
+            .map_err(|_| Error::Internal("test work ended before release"))?;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while database.admission.available_permits() != 32 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .map_err(|_| Error::Internal("dispatched work did not release capacity"))?;
+        assert_eq!(database.slots.available_permits(), 4);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn provider_completion_is_not_rejected_by_database_admission() -> Result<()> {
         let root = crate::infrastructure::permissions::private_test_directory()?;
         let database = ServiceStore::new(Store::open(&root.path().join("state.db"))?);
         let _slots = database
             .slots
             .acquire_many(4)
+            .await
+            .map_err(|_| Error::Internal("test semaphore closed"))?;
+        let _admission = database
+            .admission
+            .acquire_many(32)
             .await
             .map_err(|_| Error::Internal("test semaphore closed"))?;
         assert!(matches!(

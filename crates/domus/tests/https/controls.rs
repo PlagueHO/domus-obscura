@@ -162,6 +162,47 @@ async fn library_root_configuration_is_guarded_bound_and_never_changes_media() -
 }
 
 #[tokio::test]
+async fn database_admission_keeps_concurrent_library_settings_reads_available() -> TestResult {
+    let state = private::tempdir()?;
+    let media = private::tempdir()?;
+    let mut store = Store::open(&state.path().join("state.db"))?;
+    store.save_settings(None, &OutputSettings::default())?;
+    domus::application::add_location(&store, media.path(), "main")?;
+    let router = Api::development("https://localhost:8443", store)?.router();
+    let paths = [
+        "/api/locations?limit=100",
+        "/api/settings",
+        "/api/system/settings-policy",
+        "/api/library/setup",
+        "/api/library/primary/control",
+        "/api/session",
+        "/api/inbox?limit=50",
+        "/api/queue?limit=50",
+    ];
+    let responses = futures_util::future::join_all(
+        paths
+            .iter()
+            .cycle()
+            .take(16)
+            .map(|path| request(&router, "GET", path, None, false)),
+    )
+    .await;
+    for response in responses {
+        let response = response?;
+        let status = response.status();
+        let body = json_body(response).await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    assert_eq!(
+        Store::open_existing(&state.path().join("state.db"))?
+            .locations(domus::domain::Page::new(0, 100)?)?
+            .len(),
+        1
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn settings_policy_guards_writes_and_preserves_versions_after_failed_saves() -> TestResult {
     for read_only in [true, false] {
         let state = private::tempdir()?;

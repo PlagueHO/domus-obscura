@@ -127,6 +127,7 @@ fn run_workflow(
     artwork_input: Vec<u8>,
     approved_cover: CoverJpeg,
 ) -> crate::Result<serde_json::Value> {
+    eprintln!("generated paired workflow: scanning; restore_old={restore_old}");
     let mut store = source.open_store(StoreOpenMode::Current)?;
     let mut locations = Vec::new();
     for (root, kind) in [("library", "main"), ("backup", "backup")] {
@@ -169,9 +170,11 @@ fn run_workflow(
     store.approve_artwork(job, plan.version, artwork.id, &artwork.sha256)?;
     store.approve_plan(job, plan.version)?;
     let relative = &plan.plan.outputs[0].relative_folder;
+    eprintln!("generated paired workflow: seeding retained originals");
     for target in &plan.plan.destinations {
         seed_original(&store, &application, &target.root, relative)?;
     }
+    eprintln!("generated paired workflow: reviewing replacements");
     for preview in preview_album_replacements(&store, job, plan.version)? {
         assert!(
             preview.destination_available,
@@ -216,11 +219,13 @@ fn run_workflow(
         )?;
     }
     store.advance(&claim, JobState::Downloading, JobState::Validating)?;
+    eprintln!("generated paired workflow: normalizing");
     let run = normalize_album(&mut store, &claim, &staging, &approved_cover)?;
     raw.execute_batch(
         "CREATE TRIGGER interrupt_paired_copy BEFORE UPDATE OF verified_at ON publication_files
                  BEGIN SELECT RAISE(ABORT,'generated paired copy interruption'); END;",
     )?;
+    eprintln!("generated paired workflow: interrupting publication");
     assert!(publish_new_album(&mut store, &claim, &staging, run).is_err());
     assert!(
         store
@@ -230,6 +235,7 @@ fn run_workflow(
     );
     raw.execute_batch("DROP TRIGGER interrupt_paired_copy")?;
     store = source.open_store(StoreOpenMode::Current)?;
+    eprintln!("generated paired workflow: continuing publication");
     assert_eq!(
         publish_new_album(&mut store, &claim, &staging, run)?,
         "complete"
@@ -250,6 +256,10 @@ fn run_workflow(
     );
     for destination in &destinations {
         if restore_old {
+            eprintln!(
+                "generated paired workflow: reviewing restore; destination={}",
+                destination.kind
+            );
             let preview =
                 preview_album_restore(&mut store, job, plan.version, destination.location_id)?;
             assert!(preview.verified, "{:?}", preview.unavailable_reason);
@@ -271,6 +281,7 @@ fn run_workflow(
                          WHEN NEW.state='restore_current_moved'
                          BEGIN SELECT RAISE(ABORT,'generated paired restore interruption'); END;"
                     )?;
+            eprintln!("generated paired workflow: interrupting restore");
             assert!(
                 restore_album_replacement(
                     &mut store,
@@ -283,6 +294,7 @@ fn run_workflow(
             );
             raw.execute_batch("DROP TRIGGER interrupt_paired_restore")?;
             store = source.open_store(StoreOpenMode::Current)?;
+            eprintln!("generated paired workflow: continuing restore");
             let continued =
                 preview_album_restore(&mut store, job, plan.version, destination.location_id)?;
             assert!(continued.verified, "{:?}", continued.unavailable_reason);
@@ -302,6 +314,7 @@ fn run_workflow(
         .into_iter()
         .filter(|entry| entry.category == "retained")
     {
+        eprintln!("generated paired workflow: reviewing retained deletion");
         let preview = preview_recovery(&mut store, entry.id)?;
         assert!(preview.verified, "{:?}", preview.unavailable_reason);
         let decision = RecoveryDecision {
@@ -315,12 +328,14 @@ fn run_workflow(
                      WHEN NEW.state='removed'
                      BEGIN SELECT RAISE(ABORT,'generated paired deletion interruption'); END;",
         )?;
+        eprintln!("generated paired workflow: interrupting retained deletion");
         assert!(delete_recovery(&mut store, entry.id, decision).is_err());
         let operation = store
             .recovery_operation(entry.id)?
             .ok_or(Error::Internal("interrupted deletion"))?;
         raw.execute_batch("DROP TRIGGER interrupt_paired_deletion")?;
         store = source.open_store(StoreOpenMode::Current)?;
+        eprintln!("generated paired workflow: continuing retained deletion");
         assert_eq!(
             continue_recovery(&mut store, entry.id, operation.id, false)?.state,
             "complete"
@@ -333,6 +348,7 @@ fn run_workflow(
     }
     assert_eq!(removed.len(), 2);
     let mut manifests = Vec::new();
+    eprintln!("generated paired workflow: verifying final manifests");
     for destination in &destinations {
         let root = store.media_directory_io(&destination.root)?;
         let folder = root
