@@ -55,7 +55,10 @@ export function startStartupCheck(report: (status: StartupStatus) => void): () =
 
   async function check() {
     try {
-      const identity = await request<unknown>("/api/session", { signal: controller.signal });
+      const identity = await request<unknown>("/api/session", {
+        signal: controller.signal,
+        readErrorBody: false,
+      });
       if (!isSessionIdentity(identity)) {
         throw new Error("The backend returned an invalid session response. Check the service.");
       }

@@ -26,7 +26,9 @@ this check succeeds. Optional workers and providers do not block it.
 
 The check waits at most 30 seconds, including stalled requests. Only connection
 failures retry automatically, at one-second intervals with one read at a time.
-HTTP failures, including database-busy responses, appear immediately.
+HTTP failures, including database-busy responses, appear as soon as headers arrive.
+Startup reports the HTTP status without waiting for an error body. Other application
+requests keep their detailed error-body handling.
 An expired session shows the Microsoft sign-in link. Other failures show Retry.
 Retry starts a new bounded session check; it never repeats an application command.
 The splash respects reduced motion and preserves the selected hash route.

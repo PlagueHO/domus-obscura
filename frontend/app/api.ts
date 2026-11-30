@@ -17,6 +17,7 @@ type RequestOptions = {
   body?: unknown;
   file?: File;
   signal?: AbortSignal;
+  readErrorBody?: boolean;
 };
 
 type ProviderSnapshot = { pending: boolean; status?: CatalogStatus; error?: unknown };
@@ -132,7 +133,7 @@ async function performRequest<T>(path: string, options: RequestOptions): Promise
     let message = `Request failed (${response.status}).`;
     let providerState: CatalogProviderState | null = null;
     try {
-      const error: unknown = await response.json();
+      const error: unknown = options.readErrorBody === false ? undefined : await response.json();
       if (
         typeof error === "object" &&
         error !== null &&

@@ -83,7 +83,7 @@ test("a failed connection can recover without starting application reads early",
   expect(calls).toBe(2);
 });
 
-test("database busy stays visible and Retry checks only the session", async ({
+test("startup HTTP failure stays visible and Retry checks only the session", async ({
   page,
 }, testInfo) => {
   const reads = apiReads(page);
@@ -97,7 +97,7 @@ test("database busy stays visible and Retry checks only the session", async ({
     }
   });
   await page.goto("/");
-  await expect(page.getByRole("alert")).toContainText("database is busy; retry later");
+  await expect(page.getByRole("alert")).toContainText("Request failed (503).");
   await expect(page.locator(".spinner")).toHaveCount(0);
   await expect(page.locator(".app-shell")).toHaveCount(0);
   await expect(page.locator(".startup-screen")).toBeFocused();

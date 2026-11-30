@@ -124,11 +124,46 @@ describe("backend startup gate", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(report).toHaveBeenCalledExactlyOnceWith({
       state: "failed",
-      error: expect.objectContaining({ status, message: "database is busy; retry later" }),
+      error: expect.objectContaining({ status, message: `Request failed (${status}).` }),
     });
     await vi.advanceTimersByTimeAsync(30000);
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([401, 503])("preserves HTTP %s when its error body stalls", async (status) => {
+    let body!: ReadableStreamDefaultController<Uint8Array>;
+    let signal!: AbortSignal;
+    const response = new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          body = controller;
+          controller.enqueue(new TextEncoder().encode('{"error":'));
+        },
+      }),
+      { status, headers: { "Content-Type": "application/json", "Retry-After": "5" } },
+    );
+    const fetch = vi.fn((_path, options: RequestInit) => {
+      signal = options.signal!;
+      return Promise.resolve(response);
+    });
+    vi.stubGlobal("fetch", fetch);
+    const report = vi.fn();
+    stop = startStartupCheck(report);
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(report).toHaveBeenCalledExactlyOnceWith({
+        state: "failed",
+        error: expect.objectContaining({ status, retryAfterSeconds: 5 }),
+      });
+      expect(signal.aborted).toBe(true);
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(report).toHaveBeenCalledTimes(1);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      body.close();
+    }
   });
 
   it.each([
