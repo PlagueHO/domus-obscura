@@ -495,6 +495,7 @@ pub async fn run(path: &Path) -> Result<()> {
         }
         println!("Domus ready: {origin}");
         let mut tick = tokio::time::interval(Duration::from_millis(100));
+        let mut backup_tick = tokio::time::interval(Duration::from_secs(1));
         let outcome = async { loop {
         tokio::select! {
             stopped = stop.stopped() => break stopped.map_err(Error::from),
@@ -527,8 +528,11 @@ pub async fn run(path: &Path) -> Result<()> {
                     Ok(Ok(command)) if primary_change_id(&command).is_some() => {
                         let pending = tokio::task::block_in_place(|| {
                             source.require_editable()?;
-                            source.open_store(crate::infrastructure::store::StoreOpenMode::ReadCurrent)?
-                                .pending_primary_library_change()
+                            let store = source.open_store(crate::infrastructure::store::StoreOpenMode::ReadCurrent)?;
+                            if store.pending_backup_set()?.is_some() {
+                                return Err(Error::Conflict("Backup-list changes apply automatically after unfinished work finishes.".into()));
+                            }
+                            store.pending_primary_library_change()
                         });
                         match pending {
                             Ok(Some(id)) if Some(id) == primary_change_id(&command) => {
@@ -576,6 +580,12 @@ pub async fn run(path: &Path) -> Result<()> {
                     }
                 }
                 if let Some(error) = failure { break Err(error); }
+            }
+            _ = backup_tick.tick() => {
+                if let Some(id) = tokio::task::block_in_place(|| source.begin_idle_backup_change())? {
+                    primary_change = Some(id);
+                    break Ok(());
+                }
             }
         }
     }}.await;

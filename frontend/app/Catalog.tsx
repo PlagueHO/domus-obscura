@@ -40,6 +40,7 @@ import { SelectAlbum } from "./AlbumSelection";
 import { defaultTagPolicy, FrozenTagPolicy, sameTagPolicy, TagPolicyFields } from "./TagPolicy";
 import { LibraryFolderRegistration, LibraryFolderTable } from "./LibrarySetup";
 import { LibraryFolderChange, useLibraryFolderControl } from "./PrimaryLibrary";
+import { BackupLibraries } from "./BackupLibraries";
 
 export function ReleaseCard({ release }: { release: CatalogReleaseSummary }) {
   return <AlbumCard release={release} />;
@@ -739,38 +740,18 @@ function LibraryFoldersCard({
               )
             }
           >
-            {backups.length ? (
-              <LibraryFolderTable label="Backup folders" locations={backups} />
-            ) : (
-              <p className="subcard-note">No backup libraries.</p>
-            )}
-            {!readOnly && hasPrimary && (
-              <LibraryFolderChange
-                backup
-                hasPrimary
-                control={control}
+            {!readOnly && hasPrimary ? (
+              <BackupLibraries
+                locations={backups}
                 open={adding}
                 disabled={loading || Boolean(error)}
                 onChanged={onReload}
               />
+            ) : backups.length ? (
+              <LibraryFolderTable label="Backup folders" locations={backups} />
+            ) : (
+              <p className="subcard-note">No backup libraries.</p>
             )}
-            {!readOnly &&
-              hasPrimary &&
-              adding &&
-              control.data?.pending_change_id == null &&
-              librarySetup?.folders.some((folder) => folder.location_id === null) && (
-                <LibraryFolderRegistration
-                  embedded
-                  key={locations.map((location) => location.id).join(":")}
-                  setup={librarySetup}
-                  locations={locations}
-                  disabled={loading || Boolean(error)}
-                  onChanged={() => {
-                    setAdding(false);
-                    onReload();
-                  }}
-                />
-              )}
           </Subcard>
         </div>
       )}

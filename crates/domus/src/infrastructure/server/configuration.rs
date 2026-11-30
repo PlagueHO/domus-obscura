@@ -23,7 +23,12 @@ mod media_adapter;
 pub use media_adapter::PreparedMediaAdapter;
 mod folder_browser;
 pub use folder_browser::{BrowseHostFolder, HostFolderEntry, HostFolderPage};
+mod backup_libraries;
 mod primary_library;
+pub(crate) use backup_libraries::BackupSetDraft;
+pub use backup_libraries::{
+    BackupLibrariesChange, BackupLibrariesDraft, BackupLibrariesPreview, SaveBackupLibraries,
+};
 mod publication;
 mod soulseek_account;
 use primary_library::LibraryChangeSelection;

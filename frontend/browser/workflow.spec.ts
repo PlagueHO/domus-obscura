@@ -12,7 +12,7 @@ import type { AudioProfile } from "../src/generated/AudioProfile";
 const origin = "http://127.0.0.1:4174";
 const guards = { Origin: origin, "x-domus-csrf": "1" };
 
-for (const backup of [false, true]) {
+for (const backup of [false]) {
   test(`${backup ? "backup" : "primary"} location requires exact review and a separate coordinated restart`, async ({
     page,
   }, testInfo) => {
@@ -50,6 +50,7 @@ for (const backup of [false, true]) {
             reason: null,
             pending_change_id: approvals && state !== "active" ? 12 : null,
             pending_backup: backup,
+            pending_backup_set: false,
           },
         });
       } else if (endpoint.endsWith("/inspect")) {
@@ -213,7 +214,7 @@ test("library folder settings separate registration from primary-led scans and b
   await add.click();
   await expect(backups.getByRole("textbox", { name: "Backup library folder" })).toBeVisible();
   await expect(backups.getByRole("combobox", { name: "Library folder" })).toHaveCount(0);
-  await expect(add).toHaveCount(0);
+  await expect(backups.getByRole("button", { name: "Add backup", exact: true })).toHaveCount(0);
   await backups.getByRole("button", { name: "Close form" }).click();
   await page.screenshot({ path: test.info().outputPath("library-folders.png"), fullPage: true });
   const scans = page.getByRole("link", { name: "Open Library scans", exact: true });

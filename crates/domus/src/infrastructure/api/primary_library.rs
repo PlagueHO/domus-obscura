@@ -7,13 +7,15 @@ use crate::infrastructure::server::configuration::{
 
 pub(super) async fn control_status(api: &Api) -> ApiResult<PrimaryLibraryControl> {
     let pending = api.database(|store| store.pending_library_change()).await?;
-    let pending_change_id = pending.map(|(id, _)| id);
-    let pending_backup = pending.is_some_and(|(_, backup)| backup);
+    let pending_change_id = pending.map(|(id, _, _)| id);
+    let pending_backup = pending.is_some_and(|(_, backup, _)| backup);
+    let pending_backup_set = pending.is_some_and(|(_, _, batch)| batch);
     let unavailable = |reason: &str| PrimaryLibraryControl {
         available: false,
         reason: Some(reason.into()),
         pending_change_id,
         pending_backup,
+        pending_backup_set,
     };
     let Some(source) = api.0.backend_configuration.as_ref() else {
         return Ok(unavailable(
@@ -66,6 +68,7 @@ pub(super) async fn control_status(api: &Api) -> ApiResult<PrimaryLibraryControl
         reason: None,
         pending_change_id,
         pending_backup,
+        pending_backup_set,
     })
 }
 
@@ -142,6 +145,16 @@ pub(super) async fn activate_primary_library(
             "This library folder change is no longer waiting for activation. Check its saved result.",
         ));
     }
+    if api
+        .database(move |store| store.pending_backup_set())
+        .await?
+        == Some(id)
+    {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "Backup-list changes apply automatically after unfinished work finishes.",
+        ));
+    }
     super::super::server::developer::control(
         source.primary_library_configuration_path(),
         &format!("primary:{id}"),
@@ -159,5 +172,69 @@ pub(super) async fn cancel_primary_library_change(
     Ok(Json(
         api.database(move |store| store.cancel_primary_library_change(id))
             .await?,
+    ))
+}
+
+pub(super) async fn inspect_backup_libraries(
+    State(api): State<Api>,
+    Json(request): Json<crate::infrastructure::server::configuration::BackupLibrariesDraft>,
+) -> ApiResult<Json<crate::infrastructure::server::configuration::BackupLibrariesPreview>> {
+    api.require_configuration_write().await?;
+    let source = require_supervisor(&api).await?;
+    Ok(Json(
+        tokio::task::spawn_blocking(move || source.inspect_backup_libraries(request))
+            .await
+            .map_err(|_| Error::Internal("backup inspection task failed"))??,
+    ))
+}
+
+pub(super) async fn save_backup_libraries(
+    State(api): State<Api>,
+    Json(request): Json<crate::infrastructure::server::configuration::SaveBackupLibraries>,
+) -> ApiResult<Json<i64>> {
+    api.require_configuration_write().await?;
+    let source = require_supervisor(&api).await?;
+    Ok(Json(
+        tokio::task::spawn_blocking(move || source.save_backup_libraries(request))
+            .await
+            .map_err(|_| Error::Internal("backup save task failed"))??,
+    ))
+}
+
+pub(super) async fn backup_libraries_change(
+    State(api): State<Api>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<crate::infrastructure::server::configuration::BackupLibrariesChange>> {
+    let source = api.configuration_service()?;
+    let active_revision = source.active_revision().to_owned();
+    let mut change = tokio::task::spawn_blocking(move || source.backup_change(id))
+        .await
+        .map_err(|_| Error::Internal("backup status task failed"))??;
+    if change.state == "active"
+        && change.configuration_revision.as_deref() == Some(&active_revision)
+    {
+        change.runtime_ready = control_status(&api).await?.available;
+        if let Some(worker) = &api.0.production_worker {
+            let capacity = worker.queue_capacity;
+            let status = api
+                .database(move |store| store.worker_status(capacity))
+                .await?;
+            change.runtime_ready &= status.online
+                && !status.stopping
+                && status.active_revision.as_deref() == Some(active_revision.as_str());
+        }
+    }
+
+    Ok(Json(change))
+}
+
+pub(super) async fn latest_backup_libraries_change(
+    State(api): State<Api>,
+) -> ApiResult<Json<Option<crate::infrastructure::server::configuration::BackupLibrariesChange>>> {
+    let source = api.configuration_service()?;
+    Ok(Json(
+        tokio::task::spawn_blocking(move || source.latest_backup_change())
+            .await
+            .map_err(|_| Error::Internal("backup status task failed"))??,
     ))
 }

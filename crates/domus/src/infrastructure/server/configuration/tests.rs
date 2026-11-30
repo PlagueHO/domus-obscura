@@ -2,6 +2,7 @@ use super::*;
 use serde_json::{Value, json};
 
 mod artist_images;
+mod backup_libraries;
 mod folder_browser;
 mod managed_tls;
 mod primary_library;

@@ -849,6 +849,44 @@ impl FilesystemClient {
     }
 
     fn require_relationships(&self, selected: &StorageRoot) -> Result<()> {
+        for other in self.relationship_confirmations(selected)? {
+            let (left, right) = if selected.root_id < other.root_id {
+                (&selected.root_id, &other.root_id)
+            } else {
+                (&other.root_id, &selected.root_id)
+            };
+            if !self.selection.topology_assurances.iter().any(|assurance| {
+                &assurance.left.root_id == left && &assurance.right.root_id == right
+            }) {
+                return Err(Error::Conflict(
+                    "opaque provider relationship needs an exact operator topology assurance"
+                        .into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn required_relationship_confirmations(&self, root_id: &str) -> Result<Vec<String>> {
+        let selected = self
+            .selection
+            .roots
+            .iter()
+            .find(|root| root.root_id == root_id)
+            .ok_or(Error::Internal("selected root missing"))?;
+        self.relationship_confirmations(selected)?
+            .into_iter()
+            .map(|other| {
+                Ok(self
+                    .root_path(&other.root_id, other.role)?
+                    .to_string_lossy()
+                    .into_owned())
+            })
+            .collect()
+    }
+
+    fn relationship_confirmations(&self, selected: &StorageRoot) -> Result<Vec<&StorageRoot>> {
+        let mut required = Vec::new();
         let contains_private = |parent: &StorageRoot, child: &StorageRoot| {
             parent.role == StorageRole::Application
                 && child.role != StorageRole::Media
@@ -912,21 +950,9 @@ impl FilesystemClient {
             {
                 continue;
             }
-            let (left, right) = if selected.root_id < other.root_id {
-                (&selected.root_id, &other.root_id)
-            } else {
-                (&other.root_id, &selected.root_id)
-            };
-            if !self.selection.topology_assurances.iter().any(|assurance| {
-                &assurance.left.root_id == left && &assurance.right.root_id == right
-            }) {
-                return Err(Error::Conflict(
-                    "opaque provider relationship needs an exact operator topology assurance"
-                        .into(),
-                ));
-            }
+            required.push(other);
         }
-        Ok(())
+        Ok(required)
     }
 }
 

@@ -164,18 +164,26 @@ An unsupported identity or changed binding fails without treating files as missi
 Scan-only folders cannot be acquisition or recovery destinations. A scan-only
 primary prevents album acquisition because every plan requires a writable primary.
 
-Select **Check** to verify the folder. For a backup, review the storage layout
-and confirm that none of the other folders is another path to the same folder
-or contains it. The check rejects known overlaps and duplicate backups.
+For a primary, select **Check**, then **Save primary library change**.
+Select **Restart and apply primary library** separately to activate it.
 
-Select **Save primary library change** or **Save backup library change** to
-record approval for that exact folder, role and configuration revision. This
-does not activate the location. You can cancel the saved change before
-activation starts. Select **Restart and apply primary library** or **Restart
-and apply backup library** to stop the worker and API at safe boundaries,
-recheck the location and unfinished work, publish the selected storage changes,
-and restart both processes.
-The browser checks the saved activation result after reconnecting.
+For backups, **Add backup** opens a form in the backup card. Enter or browse
+for a path, then select **Add**. Add checks the complete draft without saving it.
+Repeat to add several folders. **Remove** marks a configured backup for removal;
+**Undo** restores that row before Save. Removing an unsaved addition drops it
+from the draft. Confirm any exact storage relationships that Domus cannot verify.
+Known overlaps and duplicates always fail.
+
+Select the footer **Save** once for all backup changes. The native supervisor
+observes this durable approval even when the browser closes. It waits for
+unfinished work, closes new-work admission at idle, rechecks the approved
+selection, stops the worker and API, publishes configuration, and restarts both.
+No separate restart action is needed. New work remains available while waiting,
+so continuous work can delay activation. Failed or paused work needs an explicit
+finish, cancellation, or recovery; Save does not perform those actions.
+You can cancel a saved batch before activation starts.
+The browser reports success only after it reads matching API and worker runtime
+evidence. A failed or lost read leaves activation unconfirmed.
 
 No media is moved, copied, replaced, or deleted. The previous primary retains
 its location ID, native binding, index, plans, and receipts for history and
@@ -183,8 +191,12 @@ recovery. It is not made a backup. Normal library lists and new plans use only
 current folders. A newly registered primary has unknown scan coverage.
 Adding a backup leaves the primary, existing backups and scan schedule unchanged.
 Adding a folder does not queue a scan. Use **Library scans** to update the index.
+Removing a backup retires its current membership, not its files, storage binding,
+index, plans, or receipts. Adding the same verified folder again restores its
+original backup identity and history. A replaced folder is not rebound.
 
-Unfinished jobs, worker requests, scans, and recovery operations block a change.
+Unfinished jobs, worker requests, scans, and recovery operations block activation.
+Primary changes also reject unfinished work when checking and saving.
 A failed recheck before configuration publication leaves the configuration
 unchanged. Uncertain publication or activation leaves the application stopped;
 inspect the retained change and `.domus-primary-<id>.pending` evidence before

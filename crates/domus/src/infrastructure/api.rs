@@ -149,6 +149,13 @@ impl From<Error> for ApiError {
             Error::Database(rusqlite::Error::QueryReturnedNoRows) => {
                 Self::new(StatusCode::NOT_FOUND, "record not found")
             }
+            Error::Database(rusqlite::Error::SqliteFailure(code, Some(message)))
+                if code.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_TRIGGER
+                    && message
+                        == "Backup changes are applying. New work is temporarily unavailable." =>
+            {
+                Self::new(StatusCode::SERVICE_UNAVAILABLE, message)
+            }
             Error::Remote(message) => {
                 eprintln!("{message}");
                 Self::new(StatusCode::BAD_GATEWAY, "remote service is unavailable")
@@ -501,6 +508,20 @@ impl Api {
             .route(
                 "/api/library/primary/changes/{id}/cancel",
                 post(cancel_primary_library_change).layer(DefaultBodyLimit::max(1024)),
+            )
+            .route(
+                "/api/library/backups/inspect",
+                post(inspect_backup_libraries).layer(DefaultBodyLimit::max(16384)),
+            )
+            .route(
+                "/api/library/backups/changes",
+                get(latest_backup_libraries_change)
+                    .post(save_backup_libraries)
+                    .layer(DefaultBodyLimit::max(16384)),
+            )
+            .route(
+                "/api/library/backups/changes/{id}",
+                get(backup_libraries_change),
             )
             .route(
                 "/api/library/folders",

@@ -382,7 +382,20 @@ mod tests {
         drop(first);
         let raw = rusqlite::Connection::open(&database)?;
         raw.execute_batch(
-            "DROP TABLE soulseek_account_changes;
+            "DROP VIEW backup_activation_gate;
+             DROP TRIGGER backup_gate_job_insert;
+             DROP TRIGGER backup_gate_job_update;
+             DROP TRIGGER backup_gate_worker_insert;
+             DROP TRIGGER backup_gate_worker_update;
+             DROP TRIGGER backup_gate_scan_insert;
+             DROP TRIGGER backup_gate_scan_update;
+             DROP TRIGGER backup_gate_recovery_insert;
+             DROP TRIGGER backup_gate_cleanup_insert;
+             DROP TRIGGER backup_gate_replacement_update;
+             DROP TRIGGER backup_gate_replacement_insert;
+             DROP TRIGGER backup_gate_transfer_update;
+             DROP TRIGGER backup_gate_transfer_insert;
+             DROP TABLE soulseek_account_changes;
              DROP TABLE primary_library_changes;
              DROP INDEX one_main_location;
              ALTER TABLE locations DROP COLUMN retired;
