@@ -18,6 +18,23 @@ This mode needs no certificate or sign-in configuration. Production uses
 development TLS certificate. Failed secure configuration never selects
 anonymous HTTP.
 
+Before the connected application opens, a full-screen splash checks `/api/session`.
+The API opens its listener after backend preparation. A valid session response
+confirms that the prepared API is available, not that every later database read
+will succeed. Navigation and ordinary application reads stay unmounted until
+this check succeeds. Optional workers and providers do not block it.
+
+The check waits at most 30 seconds, including stalled requests. Only connection
+failures retry automatically, at one-second intervals with one read at a time.
+HTTP failures, including database-busy responses, appear as soon as headers arrive.
+Startup reports the HTTP status without waiting for an error body. Other application
+requests keep their detailed error-body handling.
+An expired session shows the Microsoft sign-in link. Other failures show Retry.
+Retry starts a new bounded session check; it never repeats an application command.
+The splash respects reduced motion and preserves the selected hash route.
+It does not monitor later backend restarts. A first visit before the server
+can serve HTML still shows the browser's connection error.
+
 The startup wizard requires a verified primary library and saved output settings.
 Backups and providers are optional. Library registration offers only folders
 already selected in host storage configuration. Other folders and network shares
