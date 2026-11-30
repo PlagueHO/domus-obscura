@@ -336,6 +336,154 @@ async fn developer_library_and_soulseek_account_changes_restart_both_real_childr
         std::fs::read_to_string(backup_media.join("existing.txt"))?,
         "keep backup media"
     );
+    let backup_one = fixture.path().join("batch-one");
+    let backup_two = fixture.path().join("batch-two");
+    std::fs::create_dir(&backup_one)?;
+    std::fs::create_dir(&backup_two)?;
+    std::fs::write(backup_one.join("original.txt"), "batch original")?;
+    let create_job = || {
+        client
+            .post(format!("{origin}/api/jobs"))
+            .header("origin", &origin)
+            .header("x-domus-csrf", "1")
+            .json(&serde_json::json!({}))
+            .send()
+    };
+    let job: serde_json::Value = create_job().await?.error_for_status()?.json().await?;
+    let before_batch = current;
+    let draft = serde_json::json!({
+        "expected_revision": before_batch["revision"],
+        "backup_ids": [],
+        "additions": [backup_one, backup_two]
+    });
+    let preview: serde_json::Value = client
+        .post(format!("{origin}/api/library/backups/inspect"))
+        .header("origin", &origin)
+        .header("x-domus-csrf", "1")
+        .json(&draft)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let batch_request = serde_json::json!({
+        "request_id": "native-backup-batch",
+        "draft": preview["draft"],
+        "review_token": preview["review_token"],
+        "confirm_separation": true
+    });
+    let batch_id: i64 = client
+        .post(format!("{origin}/api/library/backups/changes"))
+        .header("origin", &origin)
+        .header("x-domus-csrf", "1")
+        .json(&batch_request)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let waiting = checked(&["developer-control", config, "status"])?;
+    assert_eq!(waiting["processes"], before_batch["processes"]);
+    assert_eq!(waiting["revision"], before_batch["revision"]);
+    let status: serde_json::Value = client
+        .get(format!("{origin}/api/library/backups/changes/{batch_id}"))
+        .header("origin", &origin)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(status["state"], "approved");
+    let forced = client
+        .post(format!(
+            "{origin}/api/library/primary/changes/{batch_id}/activate"
+        ))
+        .header("origin", &origin)
+        .header("x-domus-csrf", "1")
+        .json(&serde_json::json!({}))
+        .send()
+        .await?;
+    assert_eq!(forced.status(), reqwest::StatusCode::CONFLICT);
+    assert!(
+        domus::infrastructure::server::developer::control(
+            &configuration,
+            &format!("primary:{batch_id}"),
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        status["waiting_reason"]
+            .as_str()
+            .ok_or("waiting reason")?
+            .contains("jobs")
+    );
+    let second_job: serde_json::Value = create_job().await?.error_for_status()?.json().await?;
+    for job in [job, second_job] {
+        client
+            .post(format!(
+                "{origin}/api/jobs/{}/plans/1/controls",
+                job["job_id"].as_i64().ok_or("job")?
+            ))
+            .header("origin", &origin)
+            .header("x-domus-csrf", "1")
+            .json(&serde_json::json!({"action":"cancel"}))
+            .send()
+            .await?
+            .error_for_status()?;
+    }
+    wait_ready()?;
+    current = checked(&["developer-control", config, "status"])?;
+    assert_ne!(before_batch["revision"], current["revision"]);
+    for role in ["api", "worker"] {
+        let process = |value: &serde_json::Value| {
+            value["processes"]
+                .as_array()
+                .and_then(|processes| processes.iter().find(|process| process["role"] == role))
+                .and_then(|process| process["pid"].as_u64())
+        };
+        assert_ne!(process(&before_batch), process(&current));
+    }
+    let applied: serde_json::Value = client
+        .get(format!("{origin}/api/library/backups/changes/{batch_id}"))
+        .header("origin", &origin)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(applied["state"], "active");
+    assert_eq!(applied["runtime_ready"], true);
+    let repeated: i64 = client
+        .post(format!("{origin}/api/library/backups/changes"))
+        .header("origin", &origin)
+        .header("x-domus-csrf", "1")
+        .json(&batch_request)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(repeated, batch_id);
+    let locations: Vec<serde_json::Value> = client
+        .get(format!("{origin}/api/locations"))
+        .header("origin", &origin)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(locations.len(), 3);
+    assert_eq!(Some(&locations[0]), primary.as_ref());
+    assert_eq!(
+        std::fs::read_to_string(backup_media.join("existing.txt"))?,
+        "keep backup media"
+    );
+    assert_eq!(
+        std::fs::read_to_string(backup_one.join("original.txt"))?,
+        "batch original"
+    );
     let username = format!("fixture-{:016x}", rand::random::<u64>());
     let password = format!("{:032x}", rand::random::<u128>());
     let account_request = serde_json::json!({

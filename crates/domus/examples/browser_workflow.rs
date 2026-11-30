@@ -710,6 +710,7 @@ impl Fixture {
                 }))).into_response());
             }
             ("GET", "/api/library/setup") => return json_response(self.store.library_setup()?),
+            ("GET", "/api/library/backups/changes") => return json_response(json!(null)),
             ("GET", "/api/system/soulseek-account") => {
                 return json_response(
                     domus::infrastructure::server::configuration::SoulseekAccountStatus {
@@ -734,6 +735,7 @@ impl Fixture {
                         ),
                         pending_change_id: None,
                         pending_backup: false,
+                        pending_backup_set: false,
                     },
                 );
             }

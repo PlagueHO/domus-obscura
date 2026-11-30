@@ -14,3 +14,4 @@
 - Titled cards on Home use `HeaderCard`, so header heights match.
 - Badges take a tone (neutral, info, success, warning, danger). `StatusBadge` holds the one status-to-tone map.
 - Library folders use two subcards. Primary library shows the current folder and opens the browse and check form in the same subcard. Backup libraries uses a compact table with one row per folder, aligned status badges, and an Add backup action. An empty list shows a single message.
+- Backup libraries has one local draft and one footer Save. Add expands the path and Browse controls in the same subcard. Add checks a folder without saving it. Configured rows offer Remove and Undo; new rows show Pending addition. Show exact folder paths only when they are part of a required separation decision or error. Saved waiting changes remain distinct from active membership. The supervisor applies them automatically at idle; the UI has no separate backup restart action.

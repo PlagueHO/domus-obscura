@@ -14,8 +14,8 @@ use std::path::Path;
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct LibraryChangeSelection {
-    change_id: i64,
-    root_id: String,
+    pub(super) change_id: i64,
+    pub(super) root_id: String,
 }
 
 #[derive(Serialize, ts_rs::TS)]
@@ -24,6 +24,7 @@ pub struct PrimaryLibraryControl {
     pub reason: Option<String>,
     pub pending_change_id: Option<i64>,
     pub pending_backup: bool,
+    pub pending_backup_set: bool,
 }
 
 #[derive(Deserialize, ts_rs::TS)]
@@ -65,12 +66,14 @@ pub struct SelectPrimaryLibrary {
 /// remain in their operator-owned files.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct PrimaryLibraryDraft {
-    path: String,
-    root_id: String,
-    storage: StorageConfiguration,
+pub(super) struct PrimaryLibraryDraft {
+    pub(super) path: String,
+    pub(super) root_id: String,
+    pub(super) storage: StorageConfiguration,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    backup: bool,
+    pub(super) backup: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) backup_set: Option<super::backup_libraries::BackupSetDraft>,
 }
 
 impl ConfigurationService {
@@ -145,6 +148,16 @@ impl ConfigurationService {
         path: &str,
         backup: bool,
     ) -> Result<(PrimaryLibraryPreview, PrimaryLibraryDraft)> {
+        self.library_candidate(path, backup, false, None)
+    }
+
+    pub(super) fn library_candidate(
+        &self,
+        path: &str,
+        backup: bool,
+        batch: bool,
+        storage: Option<StorageConfiguration>,
+    ) -> Result<(PrimaryLibraryPreview, PrimaryLibraryDraft)> {
         self.require_editable()?;
         if self.active.paired_media.is_some() {
             return Err(Error::Conflict(
@@ -155,17 +168,17 @@ impl ConfigurationService {
         let (_, bytes) = self.read_file(&self.directory()?)?;
         self.require_revision(self.active_revision(), &bytes)?;
         let store = self.open_store(StoreOpenMode::ReadCurrent)?;
-        store.require_primary_library_idle()?;
+        if !batch {
+            store.require_primary_library_idle()?;
+        }
         let previous = store.primary_library_selection()?;
         if backup && previous.is_none() {
             return Err(Error::Conflict(
                 "Set a primary library before adding a backup.".into(),
             ));
         }
-        let mut storage = self
-            .active
-            .storage
-            .clone()
+        let mut storage = storage
+            .or_else(|| self.active.storage.clone())
             .ok_or(Error::Internal("selected storage is missing"))?;
         let (expected, opened) = DirectoryExpectation::inspect(
             Path::new(path),
@@ -237,7 +250,11 @@ impl ConfigurationService {
         };
         let key = format!("storage-root:{root_id}");
         let existing = store.primary_library_target(&key)?;
-        if backup && existing.is_some() {
+        let retired = existing
+            .map(|id| store.library_location_retired(id))
+            .transpose()?
+            .unwrap_or(false);
+        if backup && existing.is_some() && (!batch || !retired) {
             return Err(Error::Conflict(
                 "This folder already has a current or previous library location.".into(),
             ));
@@ -296,6 +313,7 @@ impl ConfigurationService {
             root_id,
             storage,
             backup,
+            backup_set: None,
         };
         let body = serde_json::to_vec(&draft)?;
         if body.len() as u64 > MAXIMUM {
@@ -361,8 +379,12 @@ impl ConfigurationService {
         let prepared = match self.prepare_primary_activation(id) {
             Ok(prepared) => prepared,
             Err(error) => {
-                self.open_store(StoreOpenMode::Existing)?
-                    .fail_primary_library_change(id, &error.to_string())?;
+                let store = self.open_store(StoreOpenMode::Existing)?;
+                if let Err(record_error) = store.fail_primary_library_change(id, &error.to_string())
+                    && store.primary_library_change(id)?.state != "failed"
+                {
+                    return Err(record_error);
+                }
                 eprintln!("Library folder change rejected: {error}");
                 return Ok(self);
             }
@@ -382,9 +404,12 @@ impl ConfigurationService {
             let store = candidate.open_store(StoreOpenMode::ReadCurrent)?;
             let (body, _, _) = store.primary_library_change_intent(id)?;
             let draft: PrimaryLibraryDraft = serde_json::from_str(&body)?;
+            if let Some(backups) = &draft.backup_set {
+                store.validate_backup_targets(backups)?;
+            }
             let existing =
                 store.primary_library_target(&format!("storage-root:{}", selected.root_id))?;
-            if draft.backup && existing.is_some() {
+            if draft.backup_set.is_none() && draft.backup && existing.is_some() {
                 return Err(Error::Conflict(
                     "This folder already has a library location.".into(),
                 ));
@@ -447,7 +472,15 @@ impl ConfigurationService {
                 "The configuration directory changed.".into(),
             ));
         }
-        store.begin_primary_library_change(id)?;
+        match store.primary_library_change(id)?.state.as_str() {
+            "approved" => store.begin_primary_library_change(id)?,
+            "activating" if draft.backup_set.is_some() => {}
+            _ => {
+                return Err(Error::Conflict(
+                    "The saved library change is no longer approved.".into(),
+                ));
+            }
+        }
         Ok(PreparedConfigurationActivation {
             path: self.path.clone(),
             bytes: candidate,
@@ -472,6 +505,13 @@ impl ConfigurationService {
                     "The library folder configuration differs from its approval.".into(),
                 ));
             }
+            if let Some(backups) = &draft.backup_set {
+                return store.activate_backup_set(
+                    selection.change_id,
+                    backups,
+                    self.active_revision(),
+                );
+            }
             store.activate_primary_library(
                 selection.change_id,
                 &selection.root_id,
@@ -487,6 +527,9 @@ impl ConfigurationService {
             let change = store.primary_library_change(selection.change_id)?;
             let (body, _, previous) = store.primary_library_change_intent(selection.change_id)?;
             let draft: PrimaryLibraryDraft = serde_json::from_str(&body)?;
+            if let Some(backups) = &draft.backup_set {
+                return store.require_active_backup_set(selection.change_id, backups, previous);
+            }
             if change.state != "active"
                 || draft.root_id != selection.root_id
                 || !store.library_activation_matches(

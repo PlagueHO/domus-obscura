@@ -439,7 +439,20 @@ fn replacement_restore_is_state_bound_and_recovers_after_displacing_the_current_
     )?;
     std::fs::rename(&current, &temporary)?;
     raw.execute_batch(
-        "DROP TABLE soulseek_account_changes;
+        "DROP VIEW backup_activation_gate;
+         DROP TRIGGER backup_gate_job_insert;
+         DROP TRIGGER backup_gate_job_update;
+         DROP TRIGGER backup_gate_worker_insert;
+         DROP TRIGGER backup_gate_worker_update;
+         DROP TRIGGER backup_gate_scan_insert;
+         DROP TRIGGER backup_gate_scan_update;
+         DROP TRIGGER backup_gate_recovery_insert;
+         DROP TRIGGER backup_gate_cleanup_insert;
+         DROP TRIGGER backup_gate_replacement_update;
+         DROP TRIGGER backup_gate_replacement_insert;
+         DROP TRIGGER backup_gate_transfer_update;
+         DROP TRIGGER backup_gate_transfer_insert;
+         DROP TABLE soulseek_account_changes;
          DROP TABLE primary_library_changes;
          DROP INDEX one_main_location;
          ALTER TABLE locations DROP COLUMN retired;
@@ -2162,7 +2175,7 @@ fn schema_fifteen_upgrade_preserves_completed_normalization_and_approval() -> Te
     fixture.store = Store::open(&fixture.database)?;
     assert_eq!(
         raw.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?,
-        36
+        37
     );
     assert_eq!(
         raw.query_row(

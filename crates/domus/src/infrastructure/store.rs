@@ -107,6 +107,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/034_library_maintenance.sql"),
     include_str!("../../migrations/035_primary_library.sql"),
     include_str!("../../migrations/036_soulseek_account.sql"),
+    include_str!("../../migrations/037_backup_activation_admission.sql"),
 ];
 
 pub struct Store {
@@ -583,6 +584,16 @@ impl Store {
         binding: &native_roots::SavedRoot,
     ) -> Result<i64> {
         let transaction = self.connection.unchecked_transaction()?;
+        let activating: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM backup_activation_gate)",
+            [],
+            |row| row.get(0),
+        )?;
+        if activating {
+            return Err(Error::Busy(
+                "Backup changes are applying. New work is temporarily unavailable.",
+            ));
+        }
         native_roots::require_bound_roots(&transaction)?;
         let (count, mains): (i64, i64) = transaction.query_row(
             "SELECT COUNT(*), COALESCE(SUM(kind = 'main' AND retired=0), 0) FROM locations",

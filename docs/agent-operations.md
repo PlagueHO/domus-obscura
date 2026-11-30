@@ -65,6 +65,20 @@ including `system_settings_read_only`, remain
 operator-managed. Never restore a general configuration writer or API-only reload.
 Uncertain publication leaves the host stopped with its evidence retained.
 
+Backup-list Save records one immutable batch against its exact configuration
+revision. The native supervisor waits without stopping workers or cancelling
+requests. New work remains permitted while waiting. At idle, the journal
+transition closes database admission atomically. SQLite triggers guard job,
+worker-request, scan, transfer, and recovery admission across all clients.
+Registration also checks the gate inside its transaction. Completion is not
+blocked. Recheck the exact new or restored roots before configuration publication.
+Apply the entire backup membership in one transaction after native I/O.
+Retire removed backups without deleting bindings, indexed history, or receipts.
+Re-add only the same verified retired backup identity.
+Primary and account changes retain their separate activation commands.
+Backup retries use the same request ID after a lost Save response. A new review
+uses a new request ID; a retry cannot create another batch with the same ID.
+
 Account setup writes only a new private credential file and non-secret journal
 metadata. Never return credentials or write them or credential hashes to SQLite.
 Account activation changes only `soulseek_account` in host JSON. Its reference

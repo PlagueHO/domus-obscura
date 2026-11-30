@@ -67,6 +67,148 @@ fn fixture() -> Result<(
     Ok((root, state.join("state.db"), configuration, client))
 }
 
+fn backup_approval(store: &mut Store) -> Result<i64> {
+    let body = serde_json::json!({
+        "path": "Backup libraries",
+        "backup": true,
+        "backup_set": {
+            "targets": [],
+            "previous_ids": [],
+            "request": { "expected_revision": "a".repeat(64), "backup_ids": [], "additions": [] }
+        }
+    });
+    Ok(store
+        .approve_library_change(
+            &body.to_string(),
+            &"a".repeat(64),
+            None,
+            true,
+            Some("fixture"),
+        )?
+        .id)
+}
+
+#[test]
+fn backup_library_admission_races_activation_on_separate_connections() -> Result<()> {
+    for _ in 0..4 {
+        let (_root, path, _configuration, client) = fixture()?;
+        let mut store = Store::open_scoped(&path, &client, StoreOpenMode::Create)?;
+        let id = backup_approval(&mut store)?;
+        let source = store.source();
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let admission_barrier = barrier.clone();
+        let admission = std::thread::spawn(move || -> Result<bool> {
+            let mut store = source.open(StoreOpenMode::Existing)?;
+            admission_barrier.wait();
+            Ok(store.enqueue(1).is_ok())
+        });
+        barrier.wait();
+        let activated = store.begin_primary_library_change(id).is_ok();
+        let admitted = admission
+            .join()
+            .map_err(|_| Error::Internal("backup admission test thread failed"))??;
+        assert_ne!(
+            activated, admitted,
+            "Work and activation cannot both be admitted."
+        );
+        assert_eq!(
+            store.primary_library_change(id)?.state,
+            if activated { "activating" } else { "approved" }
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn backup_library_waits_for_requests_scans_and_recovery_and_guards_admission() -> Result<()> {
+    let (_root, path, _configuration, client) = fixture()?;
+    let mut store = Store::open_scoped(&path, &client, StoreOpenMode::Create)?;
+    let id = backup_approval(&mut store)?;
+    store.connection.execute(
+        "INSERT INTO worker_requests(lane,target,body,configuration_binding)
+         VALUES ('scan','fixture','{}',?1)",
+        ["a".repeat(64)],
+    )?;
+    for state in ["queued", "running", "waiting", "interrupted", "failed"] {
+        store
+            .connection
+            .execute("UPDATE worker_requests SET state=?1", [state])?;
+        assert!(store.begin_primary_library_change(id).is_err());
+        assert!(store.backup_wait_reason()?.is_some());
+    }
+    store.connection.execute_batch(
+        "UPDATE worker_requests SET state='complete';
+         INSERT INTO locations(id,root,kind) VALUES (1,'fixture-backup','backup');
+         INSERT INTO scans(location_id,status,owner,lease_until)
+         VALUES (1,'running','fixture',unixepoch()+60);",
+    )?;
+    assert!(store.begin_primary_library_change(id).is_err());
+    store.connection.execute_batch(
+        "UPDATE scans SET status='complete';
+         INSERT INTO jobs(id,plan_version,state) VALUES (1,1,'complete');
+         INSERT INTO settings_versions(id,body) VALUES (1,'{}');
+         INSERT INTO job_plans(job_id,version,settings_version,body) VALUES (1,1,1,'{}');",
+    )?;
+    let recovery = "INSERT INTO recovery_operations(entry_id,job_id,plan_version,kind,version,preview_sha256,binding)
+                    VALUES (?1,1,1,'cleanup','fixture',?2,'{}')";
+    store
+        .connection
+        .execute(recovery, rusqlite::params![1, "a".repeat(64)])?;
+    assert!(store.begin_primary_library_change(id).is_err());
+    store.connection.execute(
+        "UPDATE recovery_operations SET state='complete',completed_at=unixepoch()",
+        [],
+    )?;
+    // A changed membership fails before activation can close admission.
+    assert!(store.begin_primary_library_change(id).is_err());
+    store
+        .connection
+        .execute("UPDATE locations SET retired=1 WHERE id=1", [])?;
+    store.begin_primary_library_change(id)?;
+    assert!(store.enqueue(1).is_err());
+    let denied = store
+        .connection
+        .execute(
+            "INSERT INTO worker_requests(lane,target,body,configuration_binding)
+         VALUES ('scan','second','{}',?1)",
+            ["a".repeat(64)],
+        )
+        .err()
+        .ok_or(Error::Internal("worker admission must be closed"))?;
+    assert!(
+        denied
+            .to_string()
+            .contains("New work is temporarily unavailable")
+    );
+    let denied = store
+        .connection
+        .execute(recovery, rusqlite::params![2, "a".repeat(64)])
+        .err()
+        .ok_or(Error::Internal("recovery admission must be closed"))?;
+    assert!(
+        denied
+            .to_string()
+            .contains("New work is temporarily unavailable")
+    );
+    let denied = store
+        .connection
+        .execute("UPDATE scans SET status='running'", [])
+        .err()
+        .ok_or(Error::Internal("scan admission must be closed"))?;
+    assert!(
+        denied
+            .to_string()
+            .contains("New work is temporarily unavailable")
+    );
+    // Completion bookkeeping stays available after admission closes.
+    store
+        .connection
+        .execute("UPDATE worker_requests SET updated_at=unixepoch()", [])?;
+    store.fail_primary_library_change(id, "fixture complete")?;
+    assert!(store.enqueue(1).is_ok());
+    Ok(())
+}
+
 #[test]
 fn native_store_sources_keep_frozen_selection_with_offline_reservations() -> Result<()> {
     let (root, path, _configuration, client) = fixture()?;
@@ -761,7 +903,20 @@ fn native_store_explicit_migration_requires_existing_selected_state() -> Result<
     let mut initial = Store::open_scoped(&path, &client, StoreOpenMode::Create)?;
     let job = initial.enqueue(1)?;
     initial.connection.execute_batch(
-        "DROP TABLE soulseek_account_changes;
+        "DROP VIEW backup_activation_gate;
+         DROP TRIGGER backup_gate_job_insert;
+         DROP TRIGGER backup_gate_job_update;
+         DROP TRIGGER backup_gate_worker_insert;
+         DROP TRIGGER backup_gate_worker_update;
+         DROP TRIGGER backup_gate_scan_insert;
+         DROP TRIGGER backup_gate_scan_update;
+         DROP TRIGGER backup_gate_recovery_insert;
+         DROP TRIGGER backup_gate_cleanup_insert;
+         DROP TRIGGER backup_gate_replacement_update;
+         DROP TRIGGER backup_gate_replacement_insert;
+         DROP TRIGGER backup_gate_transfer_update;
+         DROP TRIGGER backup_gate_transfer_insert;
+         DROP TABLE soulseek_account_changes;
          DROP TABLE primary_library_changes;
          DROP INDEX one_main_location;
          ALTER TABLE locations DROP COLUMN retired;

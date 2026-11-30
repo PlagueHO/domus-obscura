@@ -44,7 +44,14 @@ the same saved configuration. Other host settings remain operator-managed.
 Do not move media or automatically convert the previous primary to a backup.
 Adding a backup does not change the primary or start a scan.
 Keep old location identities, indexed history, immutable plans, and receipts.
-Reject changes while unfinished work needs completion, cancellation, or recovery.
+Primary-library changes still reject unfinished work. Backup-list changes save
+one immutable batch and wait for unfinished work to finish. Allow new work while
+waiting. At idle, close admission before coordinated activation. Failed, paused,
+or interrupted work needs an explicit completion, cancellation, or recovery.
+One Save applies all backup additions and removals without a separate restart.
+Removal retires membership without deleting media, bindings, or history.
+Re-adding a retired backup requires its unchanged native binding and restores
+the same location identity and observations.
 
 For folder browsing, Windows or Linux handles SMB/NFS access. Do not add a
 separate adapter, certificate wizard, share credentials or mount management to
@@ -201,8 +208,9 @@ Editable primary-library paths use a Headless Tree folder dialog. Rust lists
 local drives and bounded directory pages from retained, no-follow handles.
 The browser never opens host or network files itself. Known private storage,
 links and reparse points cannot be selected. A changed listing must be reloaded.
-Selection only fills the path. Exact library inspection, approval and coordinated
-activation remain separate. Enter a Windows SMB share path or the absolute path
+Selection only fills the path. Exact library inspection and approval remain required. Backup Save requests
+automatic coordinated activation after blocking work finishes. Primary-library
+activation remains a separate explicit action. Enter a Windows SMB share path or the absolute path
 of a Linux SMB/NFS mount. Rust uses the application account's existing access.
 The picker does not search for shares or grant a storage role.
 

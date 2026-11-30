@@ -253,6 +253,27 @@ fn primary_library_activation_rechecks_replaced_folders_before_json_publication(
 }
 
 #[test]
+fn primary_library_cancelled_during_drain_does_not_publish() -> TestResult {
+    let fixture = Fixture::new(false)?;
+    let media = crate::infrastructure::permissions::private_test_directory()?;
+    let id = approve(&fixture.source, media.path())?;
+    let original = std::fs::read(&fixture.path)?;
+    let store = fixture.source.open_store(StoreOpenMode::Existing)?;
+    store.cancel_primary_library_change(id)?;
+    drop(store);
+
+    let source = fixture.source.activate_stopped_primary(id)?;
+    assert_eq!(std::fs::read(&fixture.path)?, original);
+    let store = source.open_store(StoreOpenMode::ReadCurrent)?;
+    assert_eq!(
+        store.primary_library_change(id)?.last_error.as_deref(),
+        Some("Cancelled before activation.")
+    );
+    assert!(store.primary_library_selection()?.is_none());
+    Ok(())
+}
+
+#[test]
 fn primary_library_activation_refuses_unfinished_work_without_changing_json() -> TestResult {
     let fixture = Fixture::new(false)?;
     let media = crate::infrastructure::permissions::private_test_directory()?;
