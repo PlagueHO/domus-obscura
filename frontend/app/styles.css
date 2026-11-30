@@ -1373,6 +1373,41 @@ main {
   width: 100%;
   margin: 0 auto;
 }
+.startup-screen {
+  display: grid;
+  place-items: center;
+  min-height: 100svh;
+  max-width: none;
+  padding: var(--space-4);
+}
+.startup-content {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-4);
+  width: 100%;
+  max-width: 40rem;
+  overflow-wrap: anywhere;
+}
+.startup-content h1 {
+  font-family: inherit;
+  font-weight: 600;
+  text-align: center;
+  margin: 0;
+}
+.startup-state {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-3);
+  text-align: center;
+}
+.startup-state h2 {
+  font-family: inherit;
+  font-weight: 600;
+  margin: 0;
+}
+.startup-state .loading-state {
+  justify-content: center;
+}
 .hero {
   display: flex;
   align-items: center;

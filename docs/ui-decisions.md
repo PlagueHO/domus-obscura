@@ -10,6 +10,7 @@
 - Pages open with `.page-heading`, not a hero banner. Find music keeps its hero as the one landing exception.
 - Setup wizard steps are bordered cards. Row titles (`h3`) are 13px, weight 600.
 - Empty and loading messages use `EmptyState` and `LoadingState`. Do not add loose `Empty` text.
+- The initial backend check replaces the entire application with a full-screen splash. `StartupState` uses the shared loading and error blocks. Startup headings inherit the body font to preserve sentence case. A valid `/api/session` response opens the application. Connection failures can retry for at most 30 seconds. HTTP failures remain visible, with sign-in for HTTP 401 and explicit Retry for other failures. The splash does not monitor later restarts or replace the browser error on a first visit before HTML is available.
 - Titled cards on Home use `HeaderCard`, so header heights match.
 - Badges take a tone (neutral, info, success, warning, danger). `StatusBadge` holds the one status-to-tone map.
 - Library folders use two subcards. Primary library shows the current folder and opens the browse and check form in the same subcard. Backup libraries uses a compact table with one row per folder, aligned status badges, and an Add backup action. An empty list shows a single message.

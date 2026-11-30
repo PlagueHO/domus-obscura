@@ -17,7 +17,7 @@ use domus::infrastructure::server::configuration::{
     ConfigurationService,
 };
 use domus::infrastructure::staging::StagingRoot;
-use domus::infrastructure::store::{PlanRequest, PublicationDestination, Store};
+use domus::infrastructure::store::{PlanRequest, PublicationDestination, SessionIdentity, Store};
 use domus::{Error, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -675,7 +675,12 @@ impl Fixture {
         }
         match (method.as_str(), path) {
             ("GET", "/api/session") => {
-                return json_response(json!({"tenant_id":"_anonymous","object_id":"_anonymous"}));
+                return json_response(SessionIdentity {
+                    tenant_id: "_anonymous".into(),
+                    object_id: "_anonymous".into(),
+                    client_id: "_development".into(),
+                    expires_at: 253_402_300_799,
+                });
             }
             ("GET", "/api/local/status") => {
                 return json_response(json!({"enabled":true,"busy":false,"last_error":null}));

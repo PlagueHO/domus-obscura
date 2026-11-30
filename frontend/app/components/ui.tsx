@@ -370,6 +370,27 @@ export function LoadingState({ label = "Loading" }: { label?: string }) {
   );
 }
 
+export function StartupState({ error, onRetry }: { error?: unknown; onRetry: () => void }) {
+  const signIn = error instanceof ApiError && error.status === 401;
+  return (
+    <div className="startup-state" data-slot="startup-state">
+      {error === undefined ? (
+        <LoadingState label="Please wait while we check the backend." />
+      ) : (
+        <>
+          <h2>{signIn ? "Sign in to continue" : "The application could not open"}</h2>
+          <Alert error={error} />
+          {!signIn && (
+            <Button variant="secondary" onClick={onRetry}>
+              Retry
+            </Button>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 export function Check({
   checked,
   onChange,

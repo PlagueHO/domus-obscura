@@ -6,7 +6,8 @@ import type { SystemSettingsPolicy } from "../src/generated/SystemSettingsPolicy
 import type { JobSummary } from "../src/generated/JobSummary";
 import type { StoredQuestion } from "../src/generated/StoredQuestion";
 import type { LibrarySetup } from "../src/generated/LibrarySetup";
-import { request, type LocalStatus } from "./api";
+import { ApiError, request, type LocalStatus } from "./api";
+import { StartupGate } from "./Startup";
 import { WorkerRequests } from "./WorkerRequests";
 import { useCommand, useResource } from "./hooks";
 import { activeStates } from "./state";
@@ -28,6 +29,7 @@ import {
   SettingsRow,
   SettingsSaveButton,
   StatTile,
+  StartupState,
   StatusBadge,
   Subcard,
   Switch,
@@ -149,6 +151,11 @@ function ComponentLibrary() {
         </EmptyState>
         <LoadingState label="Loading example" />
       </Card>
+      <Card title="Backend startup states">
+        <StartupState onRetry={() => {}} />
+        <StartupState error={new Error("Check the service, then retry.")} onRetry={() => {}} />
+        <StartupState error={new ApiError(401, "authentication required")} onRetry={() => {}} />
+      </Card>
       <Card title="Settings rows and stat tiles">
         <SettingsRow label="Primary library" hint="Where new albums are published.">
           <Button variant="secondary">Change</Button>
@@ -261,21 +268,21 @@ function ComponentLibrary() {
 
 export function App() {
   return (
-    <AlbumSelectionProvider>
-      <ConnectedApp />
-    </AlbumSelectionProvider>
+    <StartupGate>
+      {(identity) => (
+        <AlbumSelectionProvider>
+          <ConnectedApp identity={identity} />
+        </AlbumSelectionProvider>
+      )}
+    </StartupGate>
   );
 }
 
-function ConnectedApp() {
+function ConnectedApp({ identity }: { identity: SessionIdentity }) {
   const selection = useAlbumSelection();
   const { current, page: route } = useRoute();
   const settingsOpen = isSettingsRoute(current);
   const dismissSettings = () => window.location.replace(`#${route}`);
-  const session = useResource(
-    (signal) => request<SessionIdentity>("/api/session", { signal }),
-    "session",
-  );
   const setup = useResource(async (signal) => {
     const [locations, settings, settingsPolicy, librarySetup] = await Promise.all([
       request<Location[]>("/api/locations?limit=100", { signal }),
@@ -799,7 +806,7 @@ function ConnectedApp() {
             {utility === "account" ? (
               <>
                 <p>Current browser identity</p>
-                <p className="identifier">{session.data?.object_id ?? "Not signed in"}</p>
+                <p className="identifier">{identity.object_id}</p>
                 <p className="muted">Shared-library policy is controlled in System settings.</p>
                 <a href="#/settings" onClick={() => setUtility(null)}>
                   Open System settings
@@ -816,31 +823,15 @@ function ConnectedApp() {
             )}
           </aside>
         )}
-        <Alert error={session.error || setup.error || local.error} />
-        {session.data ? (
-          page
-        ) : session.loading ? (
-          <p role="status">Checking the current browser session…</p>
-        ) : (
-          <Card title="Connect to Domus Obscura">
-            <p>
-              Sign in for a production host. An explicitly configured development host returns its
-              fixed identity from the session endpoint.
-            </p>
-            <a className="button button-default" href="/auth/login">
-              Sign in with Microsoft
-            </a>
-          </Card>
-        )}
-        {session.data && (
-          <AlbumSelection
-            settings={setup.data?.settings}
-            locations={locations}
-            blocked={setup.loading || Boolean(setup.error) || selection?.busy === true}
-            onPrepared={onCreated}
-          />
-        )}
-        {session.data && !locationsComplete && (
+        <Alert error={setup.error || local.error} />
+        {page}
+        <AlbumSelection
+          settings={setup.data?.settings}
+          locations={locations}
+          blocked={setup.loading || Boolean(setup.error) || selection?.busy === true}
+          onPrepared={onCreated}
+        />
+        {!locationsComplete && (
           <div className="actions">
             <Button
               variant="secondary"
@@ -865,7 +856,7 @@ function ConnectedApp() {
         )}
         <footer>Music only · Local collection · No automatic downloads</footer>
       </main>
-      {session.data && settingsOpen && (
+      {settingsOpen && (
         <SettingsDialog onDismiss={dismissSettings}>
           <Settings
             key={current}
