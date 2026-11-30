@@ -280,6 +280,114 @@ test("a failed saved batch remains visible after Settings reload", async ({ page
   ).toBeVisible();
 });
 
+test("a reopened backup batch reports cancellation and unblocks primary settings", async ({
+  page,
+}) => {
+  let pending = true;
+  await page.route("**/api/library/primary/control", (route) =>
+    route.fulfill({
+      json: {
+        available: true,
+        reason: null,
+        pending_change_id: pending ? 81 : null,
+        pending_backup: pending,
+        pending_backup_set: pending,
+      },
+    }),
+  );
+  await page.route("**/api/library/primary/changes/81/cancel", (route) => {
+    pending = false;
+    return route.fulfill({ json: {} });
+  });
+  await page.route("**/api/library/backups/changes/81", (route) =>
+    route.fulfill({
+      json: {
+        id: 81,
+        state: pending ? "approved" : "failed",
+        paths: [],
+        configuration_revision: null,
+        last_error: pending ? null : "Cancelled before activation.",
+        waiting_reason: pending ? "Waiting for unfinished jobs." : null,
+        runtime_ready: false,
+        review_token: "review",
+        request_id: "cancelled-review",
+      },
+    }),
+  );
+  await page.goto("/#/settings?section=music_roots");
+  const backups = page.getByRole("region", { name: "Backup libraries", exact: true });
+  const primary = page.getByRole("region", { name: "Primary library", exact: true });
+  await primary.getByRole("button", { name: /Change/ }).click();
+  await expect(
+    primary.getByText("Finish or cancel the saved change", { exact: false }),
+  ).toBeVisible();
+  await backups.getByRole("button", { name: "Cancel saved change", exact: true }).click();
+  await expect(backups.getByText("Backup changes cancelled", { exact: true })).toBeVisible();
+  await expect(primary.getByLabel("Primary library folder", { exact: true })).toBeEnabled();
+});
+
+test("retrying a confirmed failed backup batch requires review and a new Save ID", async ({
+  page,
+}) => {
+  const ids: string[] = [];
+  await page.route("**/api/library/primary/control", (route) =>
+    route.fulfill({
+      json: {
+        available: true,
+        reason: null,
+        pending_change_id: null,
+        pending_backup: false,
+        pending_backup_set: false,
+      },
+    }),
+  );
+  await page.route("**/api/library/backups/**", (route) => {
+    const request = route.request();
+    if (request.url().endsWith("/inspect")) {
+      return route.fulfill({
+        json: {
+          draft: request.postDataJSON(),
+          review_token: "review",
+          confirmation_paths: [],
+          scan_only_paths: [],
+        },
+      });
+    }
+    if (request.method() === "POST") {
+      ids.push(request.postDataJSON().request_id);
+      return route.fulfill({ json: 81 + ids.length });
+    }
+    return route.fulfill({
+      json: request.url().endsWith("/changes")
+        ? null
+        : {
+            id: 81 + ids.length,
+            state: ids.length === 1 ? "failed" : "approved",
+            paths: ["D:\\Generated-backup"],
+            configuration_revision: null,
+            last_error: ids.length === 1 ? "The backup folder changed." : null,
+            waiting_reason: null,
+            runtime_ready: false,
+            review_token: "review",
+            request_id: ids.at(-1),
+          },
+    });
+  });
+  await page.goto("/#/settings?section=music_roots");
+  const backups = page.getByRole("region", { name: "Backup libraries", exact: true });
+  await backups.getByRole("button", { name: "Add backup", exact: true }).click();
+  await backups.getByLabel("Backup library folder").fill("D:\\Generated-backup");
+  await backups.getByRole("button", { name: "Add", exact: true }).click();
+  const save = page.getByRole("button", { name: "Save", exact: true });
+  await save.click();
+  await expect(backups.getByText("Backup changes failed", { exact: true })).toBeVisible();
+  await expect(save).toBeDisabled();
+  await backups.getByRole("button", { name: "Check backup changes", exact: true }).click();
+  await save.click();
+  await expect(backups.getByText("Backup changes saved, waiting", { exact: true })).toBeVisible();
+  expect(new Set(ids).size).toBe(2);
+});
+
 test("required separation confirmation is explicit and blocks Save", async ({ page }) => {
   await page.route("**/api/library/primary/control", (route) =>
     route.fulfill({

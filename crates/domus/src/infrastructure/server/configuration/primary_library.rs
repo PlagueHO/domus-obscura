@@ -379,8 +379,12 @@ impl ConfigurationService {
         let prepared = match self.prepare_primary_activation(id) {
             Ok(prepared) => prepared,
             Err(error) => {
-                self.open_store(StoreOpenMode::Existing)?
-                    .fail_primary_library_change(id, &error.to_string())?;
+                let store = self.open_store(StoreOpenMode::Existing)?;
+                if let Err(record_error) = store.fail_primary_library_change(id, &error.to_string())
+                    && store.primary_library_change(id)?.state != "failed"
+                {
+                    return Err(record_error);
+                }
                 eprintln!("Library folder change rejected: {error}");
                 return Ok(self);
             }
@@ -468,8 +472,14 @@ impl ConfigurationService {
                 "The configuration directory changed.".into(),
             ));
         }
-        if store.primary_library_change(id)?.state == "approved" {
-            store.begin_primary_library_change(id)?;
+        match store.primary_library_change(id)?.state.as_str() {
+            "approved" => store.begin_primary_library_change(id)?,
+            "activating" if draft.backup_set.is_some() => {}
+            _ => {
+                return Err(Error::Conflict(
+                    "The saved library change is no longer approved.".into(),
+                ));
+            }
         }
         Ok(PreparedConfigurationActivation {
             path: self.path.clone(),

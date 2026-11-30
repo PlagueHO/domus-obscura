@@ -744,6 +744,7 @@ function LibraryFoldersCard({
               <BackupLibraries
                 locations={backups}
                 open={adding}
+                control={control}
                 disabled={loading || Boolean(error)}
                 onChanged={onReload}
               />

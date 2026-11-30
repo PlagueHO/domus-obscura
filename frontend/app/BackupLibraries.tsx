@@ -19,20 +19,21 @@ import {
 import { Icon } from "./components/Media";
 import { FolderPicker } from "./FolderPicker";
 import { libraryFolder, indexStatus } from "./LibrarySetup";
-import { LibraryFolderChange, useLibraryFolderControl } from "./PrimaryLibrary";
+import { LibraryFolderChange, type useLibraryFolderControl } from "./PrimaryLibrary";
 
 export function BackupLibraries({
   locations,
   disabled,
   open,
+  control,
   onChanged,
 }: {
   locations: Location[];
   disabled: boolean;
   open: boolean;
+  control: ReturnType<typeof useLibraryFolderControl>;
   onChanged: () => void;
 }) {
-  const control = useLibraryFolderControl();
   const configuration = useResource(
     (signal) => request<BackendConfigurationState>("/api/system/configuration", { signal }),
     "backup-configuration",
@@ -93,6 +94,7 @@ export function BackupLibraries({
 
   useEffect(() => {
     if (watching === undefined) return;
+    setChangeId(watching);
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
@@ -107,11 +109,12 @@ export function BackupLibraries({
         if ((result.state === "active" && result.runtime_ready) || result.state === "failed") {
           setChangeId(undefined);
           setUncertain(false);
+          saveId.current = undefined;
+          setPreview(undefined);
+          setConfirmed(false);
           if (result.state === "active") {
             setRemoved([]);
             setAdditions([]);
-            setPreview(undefined);
-            setConfirmed(false);
           }
           control.refresh();
           configuration.refresh();
