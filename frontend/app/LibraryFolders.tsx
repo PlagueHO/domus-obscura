@@ -148,6 +148,7 @@ export function LibraryFolders({
     "library-folder-configuration",
   );
   const [changeId, setChangeId] = useState<number>();
+  const [legacyChange, setLegacyChange] = useState<{ id: number; backup: boolean }>();
   const status = useResource(
     (signal) =>
       request<BackupLibrariesChange | null>(
@@ -220,6 +221,16 @@ export function LibraryFolders({
   useEffect(() => {
     if (control.data?.pending_backup_set && pendingId != null) setChangeId(pendingId);
   }, [pendingId, control.data?.pending_backup_set]);
+
+  useEffect(() => {
+    if (pendingId == null) return;
+    // Keep the result mounted after activation clears the pending control.
+    setLegacyChange(
+      control.data?.pending_backup_set
+        ? undefined
+        : { id: pendingId, backup: Boolean(control.data?.pending_backup) },
+    );
+  }, [pendingId, control.data?.pending_backup, control.data?.pending_backup_set]);
 
   useEffect(() => {
     if (!change) return;
@@ -309,6 +320,7 @@ export function LibraryFolders({
       };
       const id = await request<number>("/api/library/backups/changes", { body });
       setChangeId(id);
+      setLegacyChange(undefined);
       setUncertain(false);
     } catch (error) {
       if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
@@ -439,8 +451,9 @@ export function LibraryFolders({
               folderStatus(primary)
             ) : null}
           </div>
-          {legacy && !control.data?.pending_backup && (
+          {legacyChange && !legacyChange.backup && (
             <LibraryFolderChange
+              key={legacyChange.id}
               hasPrimary={Boolean(primary)}
               disabled={disabled || readOnly}
               onChanged={onChanged}
@@ -527,8 +540,9 @@ export function LibraryFolders({
               Add backup
             </Button>
           </div>
-          {legacy && control.data?.pending_backup && (
+          {legacyChange?.backup && (
             <LibraryFolderChange
+              key={legacyChange.id}
               hasPrimary
               disabled={disabled || readOnly}
               onChanged={onChanged}

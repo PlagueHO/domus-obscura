@@ -74,12 +74,20 @@ for (const backup of [false, true]) {
     expect(activations).toBe(0);
     await card.getByRole("button", { name: `Restart and apply ${role}`, exact: true }).click();
     await expect(
+      card.getByRole("button", { name: backup ? "Add backup" : "Change", exact: true }),
+    ).toBeEnabled();
+    await expect(
       card.getByText(backup ? "Backup library added" : "Primary library changed", { exact: true }),
     ).toBeVisible();
+    await expect(card.getByRole("button", { name: `Restart and apply ${role}` })).toHaveCount(0);
     expect(activations).toBe(1);
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
     ).toBe(true);
+    await page.screenshot({
+      path: test.info().outputPath(`${backup ? "backup" : "primary"}-library-complete.png`),
+      fullPage: true,
+    });
   });
 }
 

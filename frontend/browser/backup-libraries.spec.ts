@@ -525,6 +525,11 @@ test("legacy single-folder approvals remain explicit and cancellable", async ({ 
   await expect(page.getByRole("button", { name: "Add backup", exact: true })).toBeDisabled();
   await page.getByRole("button", { name: "Cancel saved change", exact: true }).click();
   await expect(page.getByRole("button", { name: "Add backup", exact: true })).toBeEnabled();
+  await expect(page.getByText("Cancelled before activation.", { exact: true })).toBeVisible();
+  await expect(await add(page, "D:\\New-backup")).toHaveCount(0);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Folder changes saved, waiting", { exact: true })).toBeVisible();
+  await expect(page.getByText("D:\\Legacy-backup", { exact: true })).toHaveCount(0);
 });
 
 test("read-only settings disable every folder command", async ({ page }) => {
