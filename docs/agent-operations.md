@@ -81,6 +81,11 @@ approvals and account changes retain their exact separate activation commands.
 Batch retries use the same request ID after a lost Save response. A new review
 uses a new request ID; a retry cannot create another batch with the same ID.
 
+An active batch from a different configuration revision is historical only after
+the current API and configured worker pass startup readiness checks. Settings
+must not restore that historical draft or block new folder edits. Keep an
+unconfirmed current startup distinct from a historical batch.
+
 Commit scan intents with the activated membership. Dispatch only added, restored,
 or changed folders through single-location scan requests after matching startup.
 Associate the intent and request in one transaction so restart cannot submit a

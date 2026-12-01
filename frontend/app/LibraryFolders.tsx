@@ -179,7 +179,7 @@ export function LibraryFolders({
   const applying =
     retained != null &&
     retained.state !== "failed" &&
-    !(retained.state === "active" && retained.runtime_ready);
+    !(retained.state === "active" && (retained.runtime_ready || retained.historical));
   const pendingId = control.data?.pending_change_id;
   const legacy = pendingId != null && !control.data?.pending_backup_set;
   const available =
@@ -342,7 +342,7 @@ export function LibraryFolders({
     return (
       <>
         <span>
-          {change?.state === "active" && !change.runtime_ready
+          {change?.state === "active" && !change.runtime_ready && !change.historical
             ? "Activation not confirmed"
             : applying
               ? "Currently active"
@@ -615,7 +615,7 @@ export function LibraryFolders({
           </Button>
         </div>
       )}
-      {change && (
+      {change && !change.historical && (
         <div role="status" className="primary-library-result">
           <strong>
             {change.state === "failed"

@@ -43,6 +43,8 @@ pub struct BackupLibrariesChange {
     pub last_error: Option<String>,
     pub waiting_reason: Option<String>,
     pub runtime_ready: bool,
+    // A different revision passed the current API and configured worker readiness checks.
+    pub historical: bool,
     pub review_token: String,
     pub request_id: String,
     pub draft: BackupLibrariesDraft,
@@ -370,6 +372,7 @@ impl ConfigurationService {
             last_error: change.last_error,
             waiting_reason,
             runtime_ready: false,
+            historical: false,
             review_token,
             request_id,
             draft: backups.request,

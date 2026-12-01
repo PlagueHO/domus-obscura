@@ -20,6 +20,7 @@ async function fixture(page: Page) {
     phase: "approved",
     pending: false,
     runtimeReady: false,
+    historical: false,
     failStatus: false,
     loseResponse: false,
     rejectRemoval: false,
@@ -53,6 +54,7 @@ async function fixture(page: Page) {
             state.phase === "failed" ? "The folder changed. Update the folder again." : null,
           waiting_reason: state.phase === "approved" ? "Waiting for unfinished jobs." : null,
           runtime_ready: state.runtimeReady,
+          historical: state.historical,
           review_token: "review",
           request_id: state.saves.at(-1)?.request_id ?? "reopened",
         }
@@ -240,6 +242,32 @@ test("primary and backup changes share one validated draft and one Save", async 
   await expect(backups.getByText("The folder is offline.", { exact: true })).toBeVisible();
   await expect(backups.getByText("Active · Automatic scan failed", { exact: true })).toBeVisible();
   await expect(backups.getByRole("link", { name: "Retry from Library scans" })).toBeVisible();
+});
+
+test("reopening Settings after an unrelated configuration change keeps folders editable", async ({
+  page,
+}) => {
+  const state = await fixture(page);
+  state.phase = "active";
+  state.historical = true;
+  state.saved = {
+    expected_revision: "old",
+    primary_path: "D:\\Previously-selected-primary",
+    backup_ids: [2, 9001],
+    additions: ["D:\\Previously-added-backup"],
+  };
+  await page.goto("/#/settings?section=music_roots");
+  await expect(page.getByRole("button", { name: "Change", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Add backup", exact: true })).toBeEnabled();
+  await expect(page.getByText("Activation not confirmed", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Saved, not yet active", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Pending removal", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Library folders updated", { exact: true })).toHaveCount(0);
+  await expect(await add(page, "D:\\Next-backup")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+  expect(state.inspections.at(-1)?.primary_path).toBeUndefined();
+  expect(state.inspections.at(-1)?.backup_ids).toEqual([2, 9001, 9002]);
+  expect(state.inspections.at(-1)?.additions).toEqual(["D:\\Next-backup"]);
 });
 
 test("invalid dialog paths stay open and failed removals do not change the draft", async ({

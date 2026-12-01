@@ -2,4 +2,4 @@
 import type { BackupLibrariesDraft } from "./BackupLibrariesDraft";
 import type { LibraryChangeScan } from "./LibraryChangeScan";
 
-export type BackupLibrariesChange = { id: number, state: string, paths: Array<string>, configuration_revision: string | null, last_error: string | null, waiting_reason: string | null, runtime_ready: boolean, review_token: string, request_id: string, draft: BackupLibrariesDraft, scans: Array<LibraryChangeScan>, };
+export type BackupLibrariesChange = { id: number, state: string, paths: Array<string>, configuration_revision: string | null, last_error: string | null, waiting_reason: string | null, runtime_ready: boolean, historical: boolean, review_token: string, request_id: string, draft: BackupLibrariesDraft, scans: Array<LibraryChangeScan>, };

@@ -458,6 +458,7 @@ async fn developer_library_and_soulseek_account_changes_restart_both_real_childr
         .await?;
     assert_eq!(applied["state"], "active");
     assert_eq!(applied["runtime_ready"], true);
+    assert_eq!(applied["historical"], false);
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let progress: serde_json::Value = client
@@ -609,6 +610,31 @@ async fn developer_library_and_soulseek_account_changes_restart_both_real_childr
         result["configuration_revision"],
         account_current["revision"]
     );
+    for path in [
+        "/api/library/backups/changes".to_owned(),
+        format!("/api/library/backups/changes/{batch_id}"),
+    ] {
+        let historical: serde_json::Value = client
+            .get(format!("{origin}{path}"))
+            .header("origin", &origin)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        assert_eq!(historical["id"], batch_id);
+        assert_eq!(historical["state"], "active");
+        assert_eq!(
+            historical["configuration_revision"],
+            applied["configuration_revision"]
+        );
+        assert_ne!(
+            historical["configuration_revision"],
+            account_current["revision"]
+        );
+        assert_eq!(historical["runtime_ready"], false);
+        assert_eq!(historical["historical"], true);
+    }
     let after_account: serde_json::Value = serde_json::from_slice(&std::fs::read(&configuration)?)?;
     assert_eq!(after_account["services"], document["services"]);
     assert_eq!(
