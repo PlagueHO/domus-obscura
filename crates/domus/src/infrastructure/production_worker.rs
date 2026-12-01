@@ -426,6 +426,26 @@ impl PreparedProductionWorker {
                 failure.get_or_insert(error);
                 stop.store(true, Ordering::Release);
             }
+            if !stop.load(Ordering::Acquire) {
+                let editable = self.configuration_source.as_ref().map_or_else(
+                    || {
+                        Err(Error::Conflict(
+                            "Automatic folder scans require an operator host configuration.".into(),
+                        ))
+                    },
+                    |source| source.require_editable(),
+                );
+                if let Err(error) = store.dispatch_library_change_scans(
+                    &self.revision,
+                    self.configuration.queue_capacity,
+                    &self.configuration.binding(&self.services)?,
+                    editable,
+                ) {
+                    eprintln!("automatic folder scan: {error}");
+                    failure.get_or_insert(error);
+                    stop.store(true, Ordering::Release);
+                }
+            }
             if !stop.load(Ordering::Acquire) && store.library_scan_due()? {
                 let editable = self.configuration_source.as_ref().map_or_else(
                     || {

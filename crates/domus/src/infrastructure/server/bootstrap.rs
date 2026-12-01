@@ -382,7 +382,8 @@ mod tests {
         drop(first);
         let raw = rusqlite::Connection::open(&database)?;
         raw.execute_batch(
-            "DROP VIEW backup_activation_gate;
+            "DROP TABLE library_change_scans;
+             DROP VIEW backup_activation_gate;
              DROP TRIGGER backup_gate_job_insert;
              DROP TRIGGER backup_gate_job_update;
              DROP TRIGGER backup_gate_worker_insert;

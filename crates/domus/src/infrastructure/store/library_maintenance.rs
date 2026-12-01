@@ -7,13 +7,31 @@ use crate::domain::{LibraryPath, Page};
 use crate::infrastructure::filesystem::StorageRole;
 use crate::infrastructure::production_worker::{WorkerOperation, WorkerRequest};
 use crate::{Error, Result};
-use rusqlite::{TransactionBehavior, params};
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 impl Store {
     pub(super) fn describe_location(
         &self,
         mut location: super::Location,
     ) -> Result<super::Location> {
+        location.automatic_scan = self
+            .connection
+            .query_row(
+                "SELECT COALESCE(w.state,s.state),COALESCE(w.last_error,s.last_error)
+             FROM library_change_scans s LEFT JOIN worker_requests w ON w.id=s.request_id
+             WHERE s.location_id=?1 ORDER BY s.change_id DESC LIMIT 1",
+                [location.id],
+                |row| {
+                    Ok(
+                        crate::infrastructure::server::configuration::LibraryChangeScan {
+                            location_id: location.id,
+                            state: row.get(0)?,
+                            last_error: row.get(1)?,
+                        },
+                    )
+                },
+            )
+            .optional()?;
         if let Some(id) = location.root.strip_prefix("storage-root:") {
             if let Some(filesystem) = &self.filesystem {
                 location.scan_only = filesystem.media_scan_only(id)?.then_some(true);

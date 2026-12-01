@@ -27,7 +27,8 @@ mod backup_libraries;
 mod primary_library;
 pub(crate) use backup_libraries::BackupSetDraft;
 pub use backup_libraries::{
-    BackupLibrariesChange, BackupLibrariesDraft, BackupLibrariesPreview, SaveBackupLibraries,
+    BackupLibrariesChange, BackupLibrariesDraft, BackupLibrariesPreview, LibraryChangeScan,
+    SaveBackupLibraries,
 };
 mod publication;
 mod soulseek_account;

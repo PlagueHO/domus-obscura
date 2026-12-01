@@ -439,7 +439,8 @@ fn replacement_restore_is_state_bound_and_recovers_after_displacing_the_current_
     )?;
     std::fs::rename(&current, &temporary)?;
     raw.execute_batch(
-        "DROP VIEW backup_activation_gate;
+        "DROP TABLE library_change_scans;
+         DROP VIEW backup_activation_gate;
          DROP TRIGGER backup_gate_job_insert;
          DROP TRIGGER backup_gate_job_update;
          DROP TRIGGER backup_gate_worker_insert;
@@ -2175,7 +2176,7 @@ fn schema_fifteen_upgrade_preserves_completed_normalization_and_approval() -> Te
     fixture.store = Store::open(&fixture.database)?;
     assert_eq!(
         raw.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?,
-        37
+        38
     );
     assert_eq!(
         raw.query_row(

@@ -903,7 +903,8 @@ fn native_store_explicit_migration_requires_existing_selected_state() -> Result<
     let mut initial = Store::open_scoped(&path, &client, StoreOpenMode::Create)?;
     let job = initial.enqueue(1)?;
     initial.connection.execute_batch(
-        "DROP VIEW backup_activation_gate;
+        "DROP TABLE library_change_scans;
+         DROP VIEW backup_activation_gate;
          DROP TRIGGER backup_gate_job_insert;
          DROP TRIGGER backup_gate_job_update;
          DROP TRIGGER backup_gate_worker_insert;

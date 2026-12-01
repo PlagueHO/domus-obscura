@@ -172,7 +172,7 @@ impl ConfigurationService {
             store.require_primary_library_idle()?;
         }
         let previous = store.primary_library_selection()?;
-        if backup && previous.is_none() {
+        if backup && previous.is_none() && !batch {
             return Err(Error::Conflict(
                 "Set a primary library before adding a backup.".into(),
             ));

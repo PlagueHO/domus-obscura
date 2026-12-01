@@ -38,17 +38,21 @@ that still need review.
 
 Let the administrator set or change the primary library and add backup libraries
 from System settings on the supervised host.
-Require an exact folder review and confirmation. Apply selected storage settings
+Require an exact folder review and confirmation only for unknown relationships. Apply selected storage settings
 only after a coordinated API and worker stop and validation. Restart both with
 the same saved configuration. Other host settings remain operator-managed.
 Do not move media or automatically convert the previous primary to a backup.
-Adding a backup does not change the primary or start a scan.
+Adding a backup does not change the primary. After activation, queue a scan for
+each added or changed folder only. Keep scan failures separate from activation;
+a failed or incomplete scan does not reverse a valid folder change.
 Keep old location identities, indexed history, immutable plans, and receipts.
-Primary-library changes still reject unfinished work. Backup-list changes save
+Library-folder changes save
 one immutable batch and wait for unfinished work to finish. Allow new work while
 waiting. At idle, close admission before coordinated activation. Failed, paused,
 or interrupted work needs an explicit completion, cancellation, or recovery.
-One Save applies all backup additions and removals without a separate restart.
+One Save applies primary changes and all backup additions and removals without a
+separate restart. Add and Change use one dialog with a location, host Browse,
+and Add or Update. Validate before adding a folder to the local draft.
 Removal retires membership without deleting media, bindings, or history.
 Re-adding a retired backup requires its unchanged native binding and restores
 the same location identity and observations.

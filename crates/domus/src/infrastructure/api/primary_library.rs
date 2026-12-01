@@ -210,19 +210,24 @@ pub(super) async fn backup_libraries_change(
     let mut change = tokio::task::spawn_blocking(move || source.backup_change(id))
         .await
         .map_err(|_| Error::Internal("backup status task failed"))??;
-    if change.state == "active"
-        && change.configuration_revision.as_deref() == Some(&active_revision)
-    {
-        change.runtime_ready = control_status(&api).await?.available;
+    if change.state == "active" {
+        let mut ready = control_status(&api).await?.available;
         if let Some(worker) = &api.0.production_worker {
             let capacity = worker.queue_capacity;
             let status = api
                 .database(move |store| store.worker_status(capacity))
                 .await?;
-            change.runtime_ready &= status.online
+            ready &= status.online
                 && !status.stopping
                 && status.active_revision.as_deref() == Some(active_revision.as_str());
         }
+        change.runtime_ready =
+            ready && change.configuration_revision.as_deref() == Some(active_revision.as_str());
+        change.historical = ready
+            && change
+                .configuration_revision
+                .as_deref()
+                .is_some_and(|revision| revision != active_revision);
     }
 
     Ok(Json(change))
@@ -232,9 +237,14 @@ pub(super) async fn latest_backup_libraries_change(
     State(api): State<Api>,
 ) -> ApiResult<Json<Option<crate::infrastructure::server::configuration::BackupLibrariesChange>>> {
     let source = api.configuration_service()?;
-    Ok(Json(
-        tokio::task::spawn_blocking(move || source.latest_backup_change())
-            .await
-            .map_err(|_| Error::Internal("backup status task failed"))??,
-    ))
+    let latest = tokio::task::spawn_blocking(move || source.latest_backup_change())
+        .await
+        .map_err(|_| Error::Internal("backup status task failed"))??;
+    match latest {
+        Some(change) => {
+            let Json(change) = backup_libraries_change(State(api), Path(change.id)).await?;
+            Ok(Json(Some(change)))
+        }
+        None => Ok(Json(None)),
+    }
 }

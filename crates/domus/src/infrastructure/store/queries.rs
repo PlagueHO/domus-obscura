@@ -76,6 +76,7 @@ impl Store {
             .query_map(params![page.after(), page.limit()], |row| {
                 Ok(Location {
                     id: row.get(0)?,
+                    automatic_scan: None,
                     root: row.get(1)?,
                     display_path: None,
                     scan_only: None,

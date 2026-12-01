@@ -108,6 +108,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/035_primary_library.sql"),
     include_str!("../../migrations/036_soulseek_account.sql"),
     include_str!("../../migrations/037_backup_activation_admission.sql"),
+    include_str!("../../migrations/038_library_change_scans.sql"),
 ];
 
 pub struct Store {
@@ -236,6 +237,9 @@ impl JobClaim {
 #[derive(Debug, Serialize, ts_rs::TS)]
 pub struct Location {
     pub id: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub automatic_scan: Option<super::server::configuration::LibraryChangeScan>,
     pub root: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -647,6 +651,7 @@ impl Store {
                 |row| {
                     Ok(Location {
                         id: row.get(0)?,
+                        automatic_scan: None,
                         root: row.get(1)?,
                         display_path: None,
                         scan_only: None,

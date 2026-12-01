@@ -133,8 +133,8 @@ for migrations, backups, recovery, and external configuration changes.
 ### Configure library folders in Settings
 
 Open **System settings > Library folders**. Select **Change…** under **Primary
-library** or **Add backup** under **Backup libraries**. Set a primary library
-before you add a backup.
+library** or **Add backup** below the backup table. Both actions open the same
+location dialog. A first primary and backups can be saved in the same draft.
 Select **Browse…** to choose a local drive and navigate directories.
 You can also enter an existing absolute folder path on the application host.
 The dialog reads through Rust, not through a browser-local file picker. It
@@ -164,17 +164,15 @@ An unsupported identity or changed binding fails without treating files as missi
 Scan-only folders cannot be acquisition or recovery destinations. A scan-only
 primary prevents album acquisition because every plan requires a writable primary.
 
-For a primary, select **Check**, then **Save primary library change**.
-Select **Restart and apply primary library** separately to activate it.
-
-For backups, **Add backup** opens a form in the backup card. Enter or browse
-for a path, then select **Add**. Add checks the complete draft without saving it.
+For a primary, enter or browse for a path, then select **Update**. For a backup,
+select **Add**. Both commands check the complete proposed draft without saving it.
+An invalid or inaccessible path keeps the dialog open with a useful error.
 Repeat to add several folders. **Remove** marks a configured backup for removal;
 **Undo** restores that row before Save. Removing an unsaved addition drops it
 from the draft. Confirm any exact storage relationships that Domus cannot verify.
 Known overlaps and duplicates always fail.
 
-Select the footer **Save** once for all backup changes. The native supervisor
+Select the footer **Save** once for all primary and backup changes. The native supervisor
 observes this durable approval even when the browser closes. It waits for
 unfinished work, closes new-work admission at idle, rechecks the approved
 selection, stops the worker and API, publishes configuration, and restarts both.
@@ -188,15 +186,19 @@ evidence. A failed or lost read leaves activation unconfirmed.
 No media is moved, copied, replaced, or deleted. The previous primary retains
 its location ID, native binding, index, plans, and receipts for history and
 recovery. It is not made a backup. Normal library lists and new plans use only
-current folders. A newly registered primary has unknown scan coverage.
-Adding a backup leaves the primary, existing backups and scan schedule unchanged.
-Adding a folder does not queue a scan. Use **Library scans** to update the index.
+current folders. After activation, each added or changed folder gets a persistent
+single-location scan request. Unchanged folders and removed folders are not scanned
+by this change. Restored backups are scanned again without deleting their history.
+The normal scan schedule remains unchanged.
+Rows distinguish waiting, queued, scanning, failed, and incomplete coverage.
+Without an available worker, the scan stays pending. A scan failure leaves the
+folder change active. Use **Library scans** for an explicit scan retry.
 Removing a backup retires its current membership, not its files, storage binding,
 index, plans, or receipts. Adding the same verified folder again restores its
 original backup identity and history. A replaced folder is not rebound.
 
 Unfinished jobs, worker requests, scans, and recovery operations block activation.
-Primary changes also reject unfinished work when checking and saving.
+Primary changes also wait without interrupting unfinished work.
 A failed recheck before configuration publication leaves the configuration
 unchanged. Uncertain publication or activation leaves the application stopped;
 inspect the retained change and `.domus-primary-<id>.pending` evidence before
