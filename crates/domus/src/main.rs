@@ -374,6 +374,7 @@ fn run(args: &[String]) -> Result<()> {
                 ("BackupLibrariesPreview.ts", domus::infrastructure::server::configuration::BackupLibrariesPreview::export_to_string(&config)),
                 ("SaveBackupLibraries.ts", domus::infrastructure::server::configuration::SaveBackupLibraries::export_to_string(&config)),
                 ("BackupLibrariesChange.ts", domus::infrastructure::server::configuration::BackupLibrariesChange::export_to_string(&config)),
+                ("LibraryChangeScan.ts", domus::infrastructure::server::configuration::LibraryChangeScan::export_to_string(&config)),
                 ("LibraryScanPolicy.ts", domus::domain::library::LibraryScanPolicy::export_to_string(&config)),
                 ("SaveLibraryScanPolicy.ts", domus::domain::library::SaveLibraryScanPolicy::export_to_string(&config)),
                 ("LibraryDifference.ts", domus::domain::library::LibraryDifference::export_to_string(&config)),

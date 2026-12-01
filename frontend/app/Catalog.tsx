@@ -27,7 +27,6 @@ import {
   LoadingState,
   Pager,
   SettingsRow,
-  Subcard,
   Switch,
   SettingsSaveButton,
 } from "./components/ui";
@@ -38,9 +37,7 @@ import { LocalMatches } from "./LocalMatches";
 import { AudioProfileSelect, audioProfileLabel, outputWithAudioPolicy } from "./audio-profiles";
 import { SelectAlbum } from "./AlbumSelection";
 import { defaultTagPolicy, FrozenTagPolicy, sameTagPolicy, TagPolicyFields } from "./TagPolicy";
-import { LibraryFolderRegistration, LibraryFolderTable } from "./LibrarySetup";
-import { LibraryFolderChange, useLibraryFolderControl } from "./PrimaryLibrary";
-import { BackupLibraries } from "./BackupLibraries";
+import { LibraryFolders } from "./LibraryFolders";
 
 export function ReleaseCard({ release }: { release: CatalogReleaseSummary }) {
   return <AlbumCard release={release} />;
@@ -510,7 +507,6 @@ export function Settings({
   error,
   loading = false,
   onReload,
-  librarySetup,
   onDismiss,
 }: {
   settings: SettingsVersion | null | undefined;
@@ -623,7 +619,6 @@ export function Settings({
             error={error}
             loading={loading}
             locations={locations}
-            librarySetup={librarySetup}
             readOnly={readOnly}
             onReload={onReload}
           />
@@ -637,23 +632,15 @@ function LibraryFoldersCard({
   error,
   loading,
   locations,
-  librarySetup,
   readOnly,
   onReload,
 }: {
   error: unknown;
   loading: boolean;
   locations: Location[];
-  librarySetup: LibrarySetup | undefined;
   readOnly: boolean;
   onReload: () => void;
 }) {
-  const hasPrimary = locations.some((location) => location.kind === "main");
-  const [adding, setAdding] = useState(false);
-  const [changing, setChanging] = useState(false);
-  const control = useLibraryFolderControl();
-  const primaries = locations.filter((location) => location.kind === "main");
-  const backups = locations.filter((location) => location.kind !== "main");
   return (
     <HeaderCard
       title="Library folders"
@@ -672,91 +659,13 @@ function LibraryFoldersCard({
           Reload system settings to try again.
         </EmptyState>
       ) : (
-        <div className="subcard-stack">
-          <Subcard
-            title="Primary library"
-            actions={
-              !readOnly &&
-              hasPrimary && (
-                <Button
-                  variant="secondary"
-                  width="medium"
-                  icon={<Icon name={changing ? "close" : "folder"} />}
-                  disabled={loading || Boolean(error)}
-                  aria-expanded={changing}
-                  onClick={() => {
-                    setAdding(false);
-                    setChanging((open) => !open);
-                  }}
-                >
-                  {changing ? "Close" : "Change…"}
-                </Button>
-              )
-            }
-          >
-            {hasPrimary ? (
-              <LibraryFolderTable label="Current primary folder" locations={primaries} />
-            ) : (
-              <p className="subcard-note">No primary library selected.</p>
-            )}
-            {!readOnly && (
-              <LibraryFolderChange
-                hasPrimary={hasPrimary}
-                control={control}
-                open={changing}
-                onOpenChange={setChanging}
-                disabled={loading || Boolean(error)}
-                onChanged={onReload}
-              />
-            )}
-            {!readOnly && !hasPrimary && (
-              <LibraryFolderRegistration
-                key={locations.map((location) => location.id).join(":")}
-                setup={librarySetup}
-                locations={locations}
-                disabled={loading || Boolean(error)}
-                onChanged={onReload}
-              />
-            )}
-          </Subcard>
-          <Subcard
-            title="Backup libraries"
-            actions={
-              !readOnly &&
-              hasPrimary && (
-                <Button
-                  variant="secondary"
-                  width="medium"
-                  icon={<Icon name={adding ? "close" : "plus"} />}
-                  disabled={loading || Boolean(error)}
-                  aria-expanded={adding}
-                  onClick={() => {
-                    setChanging(false);
-                    setAdding((open) => !open);
-                  }}
-                >
-                  {adding ? "Close form" : "Add backup"}
-                </Button>
-              )
-            }
-          >
-            {!readOnly && hasPrimary ? (
-              <BackupLibraries
-                locations={backups}
-                open={adding}
-                control={control}
-                disabled={loading || Boolean(error)}
-                onChanged={onReload}
-              />
-            ) : backups.length ? (
-              <LibraryFolderTable label="Backup folders" locations={backups} />
-            ) : (
-              <p className="subcard-note">No backup libraries.</p>
-            )}
-          </Subcard>
-        </div>
+        <LibraryFolders
+          locations={locations}
+          readOnly={readOnly}
+          disabled={loading || Boolean(error)}
+          onChanged={onReload}
+        />
       )}
-      <p className="muted">Changes never move media or start a scan.</p>
     </HeaderCard>
   );
 }

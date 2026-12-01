@@ -2006,9 +2006,13 @@ tr:last-child td {
   min-width: 0;
   padding: var(--space-2) var(--space-3);
   vertical-align: middle;
+  overflow-wrap: anywhere;
 }
-.compact-table th:last-child {
+.compact-table th:last-child:nth-child(2) {
   width: 40%;
+}
+.compact-table th:last-child:nth-child(3) {
+  width: calc(5 * var(--space-4));
 }
 .compact-table td:last-child {
   text-align: right;
@@ -3016,6 +3020,20 @@ fieldset:disabled .switch {
 .path-field select {
   flex: 1;
   min-width: 0;
+}
+.library-primary-selection,
+.library-folder-actions,
+.library-folder-confirmation {
+  padding: var(--space-3);
+}
+.library-primary-selection p {
+  margin: 0 0 var(--space-2);
+}
+.library-folder-dialog .path-field {
+  flex-wrap: wrap;
+}
+.library-folder-dialog .path-field input {
+  flex-basis: 100%;
 }
 .primary-library-change:empty {
   display: none;

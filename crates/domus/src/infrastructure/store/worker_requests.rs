@@ -162,6 +162,16 @@ impl Store {
         capacity: u16,
         binding: &str,
     ) -> Result<WorkerRequest> {
+        self.enqueue_worker_with_scan(operation, capacity, binding, None)
+    }
+
+    fn enqueue_worker_with_scan(
+        &mut self,
+        operation: WorkerOperation,
+        capacity: u16,
+        binding: &str,
+        scan: Option<(i64, i64)>,
+    ) -> Result<WorkerRequest> {
         if !(1..=1024).contains(&capacity)
             || binding.len() != 64
             || !binding.bytes().all(|byte| byte.is_ascii_hexdigit())
@@ -174,7 +184,9 @@ impl Store {
             "SELECT id,body,state,last_error,configuration_binding FROM worker_requests WHERE target=?1 AND state!='complete'",
             [operation.target()], request_row,
         ).optional()?;
-        if let Some(existing) = existing {
+        if let Some(existing) = existing
+            && scan.is_none()
+        {
             if existing.operation == operation && existing.configuration_binding == binding {
                 return Ok(existing);
             }
@@ -192,6 +204,29 @@ impl Store {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some((change, location)) = scan {
+            let activating: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM backup_activation_gate)",
+                [],
+                |row| row.get(0),
+            )?;
+            if activating {
+                return Err(Error::Busy(
+                    "Library folders are applying. Automatic scans are waiting.",
+                ));
+            }
+            let request: Option<Option<i64>> = transaction
+                .query_row(
+                    "SELECT request_id FROM library_change_scans
+                 WHERE change_id=?1 AND location_id=?2 AND state='pending'",
+                    params![change, location],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if request != Some(None) {
+                return Err(Error::Conflict("The automatic scan intent changed.".into()));
+            }
+        }
         let existing = transaction.query_row(
             "SELECT id,body,state,last_error,configuration_binding FROM worker_requests WHERE target=?1 AND state!='complete'",
             [operation.target()], request_row,
@@ -201,6 +236,14 @@ impl Store {
                 return Err(Error::Conflict(
                     "a different worker request already owns this target".into(),
                 ));
+            }
+            if let Some((change, location)) = scan {
+                transaction.execute(
+                    "UPDATE library_change_scans SET request_id=?3,last_error=NULL
+                     WHERE change_id=?1 AND location_id=?2",
+                    params![change, location, existing.id],
+                )?;
+                transaction.commit()?;
             }
             return Ok(existing);
         }
@@ -225,8 +268,83 @@ impl Store {
             last_error: None,
             configuration_binding: binding.into(),
         };
+        if let Some((change, location)) = scan {
+            transaction.execute(
+                "UPDATE library_change_scans SET request_id=?3,last_error=NULL
+                 WHERE change_id=?1 AND location_id=?2",
+                params![change, location, request.id],
+            )?;
+        }
         transaction.commit()?;
         Ok(request)
+    }
+
+    /// Intent and request association commit together, including after a lost response.
+    pub(crate) fn dispatch_library_change_scans(
+        &mut self,
+        revision: &str,
+        capacity: u16,
+        binding: &str,
+        editable: Result<()>,
+    ) -> Result<()> {
+        let pending = self
+            .connection
+            .prepare(
+                "SELECT s.change_id,s.location_id,c.configuration_revision,l.retired
+             FROM library_change_scans s JOIN primary_library_changes c ON c.id=s.change_id
+             JOIN locations l ON l.id=s.location_id
+             WHERE s.request_id IS NULL AND s.state='pending' AND c.state='active'
+             ORDER BY s.change_id,s.location_id LIMIT 100",
+            )?
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, bool>(3)?,
+                ))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        for (change, location, selected_revision, retired) in pending {
+            let result = if selected_revision != revision || retired {
+                Err(Error::Conflict("The folder selection changed before its automatic scan. Use Library scans to scan current folders.".into()))
+            } else if let Err(error) = &editable {
+                self.connection.execute(
+                    "UPDATE library_change_scans SET last_error=?3 WHERE change_id=?1 AND location_id=?2",
+                    params![change, location, error.to_string()],
+                )?;
+                continue;
+            } else {
+                self.enqueue_worker_with_scan(
+                    WorkerOperation::Scan {
+                        location_id: location,
+                    },
+                    capacity,
+                    binding,
+                    Some((change, location)),
+                )
+                .map(|_| ())
+            };
+            if let Err(error) = result {
+                let state = if matches!(error, Error::Busy(_)) {
+                    "pending"
+                } else {
+                    "failed"
+                };
+                self.connection.execute(
+                    "UPDATE library_change_scans SET state=?3,last_error=?4
+                     WHERE change_id=?1 AND location_id=?2 AND request_id IS NULL",
+                    params![change, location, state, error.to_string()],
+                )?;
+                if !matches!(
+                    error,
+                    Error::Busy(_) | Error::Conflict(_) | Error::InvalidInput(_)
+                ) {
+                    return Err(error);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// An explicit retry is not permission to change the request or transfer intent.

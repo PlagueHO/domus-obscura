@@ -10,6 +10,9 @@ use std::collections::BTreeSet;
 #[serde(deny_unknown_fields)]
 pub struct BackupLibrariesDraft {
     pub expected_revision: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub primary_path: Option<String>,
     pub backup_ids: Vec<i64>,
     pub additions: Vec<String>,
 }
@@ -42,6 +45,15 @@ pub struct BackupLibrariesChange {
     pub runtime_ready: bool,
     pub review_token: String,
     pub request_id: String,
+    pub draft: BackupLibrariesDraft,
+    pub scans: Vec<LibraryChangeScan>,
+}
+
+#[derive(Debug, Serialize, ts_rs::TS)]
+pub struct LibraryChangeScan {
+    pub location_id: i64,
+    pub state: String,
+    pub last_error: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -54,6 +66,12 @@ pub(crate) struct BackupTarget {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct BackupSetDraft {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automatic_scans: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary: Option<BackupTarget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_primary: Option<i64>,
     pub targets: Vec<BackupTarget>,
     pub previous_ids: Vec<i64>,
     pub request: BackupLibrariesDraft,
@@ -77,7 +95,7 @@ impl ConfigurationService {
                 .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
         {
             return Err(Error::InvalidInput(
-                "The backup request ID is invalid.".into(),
+                "The folder request ID is invalid.".into(),
             ));
         }
         if let Some(id) = self
@@ -91,7 +109,7 @@ impl ConfigurationService {
                 || digest(&serde_json::to_vec(&(&expected, &saved))?) != request.review_token
             {
                 return Err(Error::Conflict(
-                    "This request ID belongs to a different backup review.".into(),
+                    "This request ID belongs to a different folder review.".into(),
                 ));
             }
             return Ok(id);
@@ -99,7 +117,7 @@ impl ConfigurationService {
         let (preview, candidate) = self.backup_candidate(request.draft)?;
         if preview.review_token != request.review_token {
             return Err(Error::Conflict(
-                "The folders changed. Check the backup list again.".into(),
+                "The folders changed. Review the folder changes again.".into(),
             ));
         }
         if !preview.confirmation_paths.is_empty() && !request.confirm_separation {
@@ -123,9 +141,14 @@ impl ConfigurationService {
             .iter()
             .map(|target| format!("storage-root:{}", target.root_id))
             .collect();
-        if current_roots == selected_roots.iter().map(String::as_str).collect() {
+        if candidate
+            .backup_set
+            .as_ref()
+            .is_some_and(|set| set.primary.is_none())
+            && current_roots == selected_roots.iter().map(String::as_str).collect()
+        {
             return Err(Error::InvalidInput(
-                "The backup list has no changes.".into(),
+                "The library folders have no changes.".into(),
             ));
         }
         let primary = store.primary_library_selection()?;
@@ -133,7 +156,7 @@ impl ConfigurationService {
         let body = serde_json::to_string(&candidate)?;
         if body.len() as u64 > MAXIMUM {
             return Err(Error::InvalidInput(
-                "The backup selection exceeds 16 KiB.".into(),
+                "The folder selection exceeds 16 KiB.".into(),
             ));
         }
         Ok(self
@@ -155,12 +178,12 @@ impl ConfigurationService {
         self.require_editable()?;
         if self.active.paired_media.is_some() {
             return Err(Error::Conflict(
-                "Backup changes require native host storage.".into(),
+                "Library folder changes require native host storage.".into(),
             ));
         }
         if request.expected_revision != self.active_revision() {
             return Err(Error::Conflict(
-                "The configuration changed. Reload the backup list.".into(),
+                "The configuration changed. Reload the library folders.".into(),
             ));
         }
         self.require_revision(
@@ -174,21 +197,42 @@ impl ConfigurationService {
         }
         let store = self.open_store(StoreOpenMode::ReadCurrent)?;
         let locations = store.locations(Page::new(0, 100)?)?;
-        let primary = locations
-            .iter()
-            .find(|location| location.kind == "main")
-            .ok_or_else(|| {
-                Error::Conflict("Set a primary library before changing backups.".into())
-            })?;
-        let root_id = primary
-            .root
-            .strip_prefix("storage-root:")
-            .ok_or_else(|| {
-                Error::Conflict("Backup changes require a native primary library.".into())
-            })?
-            .to_owned();
+        let primary = locations.iter().find(|location| location.kind == "main");
+        let mut storage = self
+            .active
+            .storage
+            .clone()
+            .ok_or(Error::Internal("storage selection missing"))?;
+        let mut confirmation_paths = BTreeSet::new();
+        let mut scan_only_paths = Vec::new();
+        let mut new_locations = 0;
+        let selected_primary = if let Some(path) = &request.primary_path {
+            let (preview, candidate) = self.library_candidate(path, false, true, Some(storage))?;
+            if store
+                .primary_library_target(&format!("storage-root:{}", candidate.root_id))?
+                .is_none()
+            {
+                new_locations += 1;
+            }
+            storage = candidate.storage;
+            Some(BackupTarget {
+                root_id: candidate.root_id,
+                path: preview.path,
+            })
+        } else {
+            None
+        };
+        let root_id = match &selected_primary {
+            Some(target) => target.root_id.clone(),
+            None => primary
+                .and_then(|location| location.root.strip_prefix("storage-root:"))
+                .ok_or_else(|| {
+                    Error::Conflict("Select a native primary library before saving folders.".into())
+                })?
+                .to_owned(),
+        };
         let mut targets = Vec::new();
-        let mut roots = BTreeSet::new();
+        let mut roots = BTreeSet::from([root_id.clone()]);
         let mut ids = BTreeSet::new();
         for id in &request.backup_ids {
             if !ids.insert(*id) {
@@ -205,7 +249,11 @@ impl ConfigurationService {
             let root = location.root.strip_prefix("storage-root:").ok_or_else(|| {
                 Error::Conflict("Backup changes require native host storage.".into())
             })?;
-            roots.insert(root.to_owned());
+            if !roots.insert(root.to_owned()) {
+                return Err(Error::InvalidInput(
+                    "The primary folder cannot also be a backup.".into(),
+                ));
+            }
             targets.push(BackupTarget {
                 root_id: root.into(),
                 path: location
@@ -219,14 +267,6 @@ impl ConfigurationService {
             .filter(|location| location.kind == "backup")
             .map(|location| location.id)
             .collect();
-        let mut storage = self
-            .active
-            .storage
-            .clone()
-            .ok_or(Error::Internal("storage selection missing"))?;
-        let mut confirmation_paths = BTreeSet::new();
-        let mut scan_only_paths = Vec::new();
-        let mut new_locations = 0;
         for path in &request.additions {
             let (preview, candidate) = self.library_candidate(path, true, true, Some(storage))?;
             if !roots.insert(candidate.root_id.clone()) {
@@ -240,27 +280,28 @@ impl ConfigurationService {
             {
                 new_locations += 1;
             }
-            let client = crate::infrastructure::filesystem::FilesystemClient::new(
-                candidate.storage.clone(),
-                self.active_revision().into(),
-            )?;
-            for other in client.required_relationship_confirmations(&candidate.root_id)? {
-                confirmation_paths.insert(other);
-                confirmation_paths.insert(preview.path.clone());
-            }
-            if candidate
-                .storage
-                .roots
-                .iter()
-                .any(|root| root.root_id == candidate.root_id && root.scan_only)
-            {
-                scan_only_paths.push(preview.path.clone());
-            }
             targets.push(BackupTarget {
                 root_id: candidate.root_id,
                 path: preview.path,
             });
             storage = candidate.storage;
+        }
+        let client = crate::infrastructure::filesystem::FilesystemClient::new(
+            storage.clone(),
+            self.active_revision().into(),
+        )?;
+        for target in selected_primary.iter().chain(
+            targets
+                .iter()
+                .filter(|target| request.additions.contains(&target.path)),
+        ) {
+            for other in client.required_relationship_confirmations(&target.root_id)? {
+                confirmation_paths.insert(other);
+                confirmation_paths.insert(target.path.clone());
+            }
+            if client.media_scan_only(&target.root_id)? {
+                scan_only_paths.push(target.path.clone());
+            }
         }
         targets.sort_by(|left, right| left.root_id.cmp(&right.root_id));
         if store.retained_library_count()? + new_locations > 100 {
@@ -274,6 +315,9 @@ impl ConfigurationService {
             storage,
             backup: true,
             backup_set: Some(BackupSetDraft {
+                automatic_scans: true,
+                primary: selected_primary,
+                previous_primary: primary.map(|location| location.id),
                 targets,
                 previous_ids,
                 request: request.clone(),
@@ -328,6 +372,8 @@ impl ConfigurationService {
             runtime_ready: false,
             review_token,
             request_id,
+            draft: backups.request,
+            scans: store.library_change_scans(id)?,
         })
     }
 

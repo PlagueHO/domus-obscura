@@ -338,8 +338,10 @@ async fn developer_library_and_soulseek_account_changes_restart_both_real_childr
     );
     let backup_one = fixture.path().join("batch-one");
     let backup_two = fixture.path().join("batch-two");
+    let batch_primary = fixture.path().join("batch-primary");
     std::fs::create_dir(&backup_one)?;
     std::fs::create_dir(&backup_two)?;
+    std::fs::create_dir(&batch_primary)?;
     std::fs::write(backup_one.join("original.txt"), "batch original")?;
     let create_job = || {
         client
@@ -353,6 +355,7 @@ async fn developer_library_and_soulseek_account_changes_restart_both_real_childr
     let before_batch = current;
     let draft = serde_json::json!({
         "expected_revision": before_batch["revision"],
+        "primary_path": batch_primary,
         "backup_ids": [],
         "additions": [backup_one, backup_two]
     });
@@ -455,6 +458,31 @@ async fn developer_library_and_soulseek_account_changes_restart_both_real_childr
         .await?;
     assert_eq!(applied["state"], "active");
     assert_eq!(applied["runtime_ready"], true);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let progress: serde_json::Value = client
+            .get(format!("{origin}/api/library/backups/changes/{batch_id}"))
+            .header("origin", &origin)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        let scans = progress["scans"].as_array().ok_or("automatic scans")?;
+        assert_eq!(scans.len(), 3);
+        assert!(
+            scans.iter().all(|scan| scan["last_error"].is_null()),
+            "{progress}"
+        );
+        if scans.iter().all(|scan| scan["state"] == "complete") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "automatic scans did not finish: {progress}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     let repeated: i64 = client
         .post(format!("{origin}/api/library/backups/changes"))
         .header("origin", &origin)
@@ -475,7 +503,16 @@ async fn developer_library_and_soulseek_account_changes_restart_both_real_childr
         .json()
         .await?;
     assert_eq!(locations.len(), 3);
-    assert_eq!(Some(&locations[0]), primary.as_ref());
+    assert_ne!(
+        locations[0]["id"],
+        primary.as_ref().ok_or("old primary")?["id"]
+    );
+    assert_eq!(locations[0]["kind"], "main");
+    assert!(
+        locations
+            .iter()
+            .all(|location| location["coverage"] == "complete")
+    );
     assert_eq!(
         std::fs::read_to_string(backup_media.join("existing.txt"))?,
         "keep backup media"

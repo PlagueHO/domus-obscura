@@ -1,6 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { Settings } from "./Catalog";
+import { LibraryFolders } from "./LibraryFolders";
+import type { Location } from "../src/generated/Location";
 import { defaultAudioSettings as settings } from "./test-fixtures/audio";
 
 function render(props: Partial<React.ComponentProps<typeof Settings>> = {}) {
@@ -66,11 +68,73 @@ describe("system library settings", () => {
     expect(markup).not.toContain('value="m4a"');
     expect(markup).toMatch(/<option value="mp3_cbr320" selected/);
     expect(markup).not.toMatch(/<option value="mp3_cbr128"/);
-    expect(markup).toContain("Use as primary");
-    expect(markup).toContain("Select a configured folder");
+    expect(markup).toContain("No primary folder selected.");
+    expect(markup).toContain("Add backup");
+    expect(markup).not.toContain("Use as primary");
     expect(markup).not.toContain("Server folder path");
     expect(markup).not.toContain("Read-only library indexing");
     expect(markup).toContain('href="#/library-scans"');
+  });
+
+  describe("unified library folder settings", () => {
+    const locations: Location[] = [
+      {
+        id: 1,
+        root: "primary",
+        display_path: "D:\\Music",
+        kind: "main",
+        coverage: "complete",
+        observed_at: null,
+        last_error: null,
+        native_identity: "primary-id",
+        scan_only: false,
+      },
+      {
+        id: 2,
+        root: "backup",
+        display_path: "E:\\Music",
+        kind: "backup",
+        coverage: "incomplete",
+        observed_at: null,
+        last_error: null,
+        native_identity: "backup-id",
+        scan_only: false,
+      },
+    ];
+
+    it("uses one Save and accessible backup removal without the old Check controls", () => {
+      const markup = renderToStaticMarkup(
+        <LibraryFolders
+          locations={locations}
+          readOnly={false}
+          disabled={false}
+          onChanged={() => {}}
+        />,
+      );
+      expect(markup).toContain("D:\\Music");
+      expect(markup).toContain("E:\\Music");
+      expect(markup).toContain('aria-label="Backup folders"');
+      expect(markup).toContain('aria-label="Remove E:\\Music" title="Remove E:\\Music"');
+      expect(markup.match(/>Save<\/button>/g)).toHaveLength(1);
+      expect(markup.indexOf("</table>")).toBeLessThan(markup.indexOf("Add backup</button>"));
+      expect(markup).not.toContain("Check backup changes");
+      expect(markup).not.toContain("Restart and apply");
+      expect(markup).toContain("Only new or changed folders are scanned.");
+    });
+
+    it.each([
+      { readOnly: true, disabled: false },
+      { readOnly: false, disabled: true },
+    ])("disables every folder command while writes are unavailable (%j)", (props) => {
+      const markup = renderToStaticMarkup(
+        <LibraryFolders locations={locations} {...props} onChanged={() => {}} />,
+      );
+      const buttons = markup.match(/<button\b[^>]*>/g) ?? [];
+      expect(buttons.length).toBeGreaterThan(0);
+      expect(buttons.every((button) => button.includes("disabled"))).toBe(true);
+      expect(markup).toContain("Status unavailable");
+      expect(markup).not.toContain("Last full scan completed");
+    });
   });
 
   it("requires a preferred choice within the accepted combinations", () => {

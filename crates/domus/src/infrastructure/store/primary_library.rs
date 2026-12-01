@@ -114,7 +114,7 @@ impl Store {
                 )?;
                 if saved.0 != body || saved.1 != revision {
                     return Err(Error::Conflict(
-                        "This request ID belongs to a different backup review.".into(),
+                        "This request ID belongs to a different folder review.".into(),
                     ));
                 }
                 transaction.commit()?;
@@ -289,13 +289,17 @@ impl Store {
             .as_ref()
             .ok_or(Error::Internal("selected filesystem missing"))?;
         let mut additions = 0;
-        for target in &targets.targets {
+        for target in targets.primary.iter().chain(&targets.targets) {
             let existing =
                 self.primary_library_target(&format!("storage-root:{}", target.root_id))?;
             if existing.is_none() {
                 additions += 1;
             }
-            if existing.is_none()
+            if targets
+                .primary
+                .as_ref()
+                .is_some_and(|primary| primary.root_id == target.root_id)
+                || existing.is_none()
                 || existing
                     .map(|id| self.library_location_retired(id))
                     .transpose()?
@@ -318,12 +322,31 @@ impl Store {
         draft: &crate::infrastructure::server::configuration::BackupSetDraft,
         primary: Option<i64>,
     ) -> Result<()> {
-        if self.primary_library_change(id)?.state != "active"
-            || current_primary(&self.connection)? != primary
+        let change = self.primary_library_change(id)?;
+        let expected_primary = if draft.primary.is_some() {
+            change.location_id
+        } else {
+            primary
+        };
+        if change.state != "active"
+            || current_primary(&self.connection)? != expected_primary
+            || expected_primary.is_none()
         {
             return Err(Error::Conflict(
                 "The backup change is not active on this host.".into(),
             ));
+        }
+        if let Some(target) = &draft.primary {
+            let actual: String = self.connection.query_row(
+                "SELECT root FROM locations WHERE id=?1 AND kind='main' AND retired=0",
+                [expected_primary],
+                |row| row.get(0),
+            )?;
+            if actual != format!("storage-root:{}", target.root_id) {
+                return Err(Error::Conflict(
+                    "The primary selection differs from its approval.".into(),
+                ));
+            }
         }
         let mut actual = self
             .connection
@@ -368,9 +391,13 @@ impl Store {
             .ok_or(Error::Internal("selected filesystem is missing"))?;
         let mut registrations = Vec::new();
         let mut leases = Vec::new();
-        for target in &draft.targets {
+        for target in draft.primary.iter().chain(&draft.targets) {
             let root = format!("storage-root:{}", target.root_id);
             if let Some(location) = self.primary_library_target(&root)?
+                && !draft
+                    .primary
+                    .as_ref()
+                    .is_some_and(|primary| primary.root_id == target.root_id)
                 && !self.library_location_retired(location)?
             {
                 continue;
@@ -387,7 +414,9 @@ impl Store {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         require_idle(&transaction)?;
-        if current_primary(&transaction)? != primary || primary.is_none() {
+        if current_primary(&transaction)? != primary
+            || (primary.is_none() && draft.primary.is_none())
+        {
             return Err(Error::Conflict("The primary library changed.".into()));
         }
         require_backup_baseline(&transaction, &draft.previous_ids)?;
@@ -405,6 +434,36 @@ impl Store {
             "UPDATE locations SET retired=1 WHERE kind='backup' AND retired=0",
             [],
         )?;
+        let mut scan_ids = Vec::new();
+        let active_primary = if let Some(target) = &draft.primary {
+            transaction.execute(
+                "UPDATE locations SET retired=1 WHERE kind='main' AND retired=0",
+                [],
+            )?;
+            let root = format!("storage-root:{}", target.root_id);
+            let existing: Option<i64> = transaction
+                .query_row("SELECT id FROM locations WHERE root=?1", [&root], |row| {
+                    row.get(0)
+                })
+                .optional()?;
+            let location = if let Some(location) = existing {
+                transaction.execute(
+                    "UPDATE locations SET kind='main',retired=0 WHERE id=?1",
+                    [location],
+                )?;
+                location
+            } else {
+                transaction.execute(
+                    "INSERT INTO locations(root,kind) VALUES (?1,'main')",
+                    [&root],
+                )?;
+                transaction.last_insert_rowid()
+            };
+            scan_ids.push(location);
+            Some(location)
+        } else {
+            primary
+        };
         for target in &draft.targets {
             let root = format!("storage-root:{}", target.root_id);
             let existing: Option<i64> = transaction
@@ -416,6 +475,9 @@ impl Store {
                 .optional()?;
             if let Some(location) = existing {
                 transaction.execute("UPDATE locations SET retired=0 WHERE id=?1", [location])?;
+                if !draft.previous_ids.contains(&location) {
+                    scan_ids.push(location);
+                }
             } else {
                 let count: i64 =
                     transaction
@@ -429,19 +491,50 @@ impl Store {
                     "INSERT INTO locations(root,kind) VALUES (?1,'backup')",
                     [&root],
                 )?;
+                scan_ids.push(transaction.last_insert_rowid());
             }
         }
         if transaction.execute(
             "UPDATE primary_library_changes SET state='active',location_id=?2,
              configuration_revision=?3,completed_at=unixepoch() WHERE id=?1 AND state='activating'",
-            params![id, primary, revision],
+            params![id, active_primary, revision],
         )? != 1
         {
             return Err(Error::Conflict("The backup activation changed.".into()));
         }
+        if draft.automatic_scans {
+            for location in scan_ids {
+                transaction.execute(
+                    "INSERT INTO library_change_scans(change_id,location_id) VALUES (?1,?2)",
+                    params![id, location],
+                )?;
+            }
+        }
         transaction.commit()?;
         drop(leases);
         Ok(())
+    }
+
+    pub(crate) fn library_change_scans(
+        &self,
+        change_id: i64,
+    ) -> Result<Vec<crate::infrastructure::server::configuration::LibraryChangeScan>> {
+        let mut statement = self.connection.prepare(
+            "SELECT s.location_id,COALESCE(w.state,s.state),COALESCE(w.last_error,s.last_error)
+             FROM library_change_scans s LEFT JOIN worker_requests w ON w.id=s.request_id
+             WHERE s.change_id=?1 ORDER BY s.location_id LIMIT 100",
+        )?;
+        Ok(statement
+            .query_map([change_id], |row| {
+                Ok(
+                    crate::infrastructure::server::configuration::LibraryChangeScan {
+                        location_id: row.get(0)?,
+                        state: row.get(1)?,
+                        last_error: row.get(2)?,
+                    },
+                )
+            })?
+            .collect::<std::result::Result<_, _>>()?)
     }
 
     pub(crate) fn primary_library_change_intent(

@@ -60,24 +60,34 @@ The native supervisor drains the worker and API, validates the exact approved
 storage selection, publishes host JSON, finishes registration, then restarts
 both processes. Only storage selection and the library activation reference
 can change during a library folder operation. A backup approval binds the
-backup role and leaves the primary and scan schedule unchanged. Other fields,
+backup role unless the same reviewed batch selects a primary change. Keep the
+normal scan schedule unchanged. Other fields,
 including `system_settings_read_only`, remain
 operator-managed. Never restore a general configuration writer or API-only reload.
 Uncertain publication leaves the host stopped with its evidence retained.
 
-Backup-list Save records one immutable batch against its exact configuration
+Library-folder Save records one immutable primary-and-backup batch against its exact configuration
 revision. The native supervisor waits without stopping workers or cancelling
 requests. New work remains permitted while waiting. At idle, the journal
 transition closes database admission atomically. SQLite triggers guard job,
 worker-request, scan, transfer, and recovery admission across all clients.
 Registration also checks the gate inside its transaction. Completion is not
 blocked. Recheck the exact new or restored roots before configuration publication.
-Apply the entire backup membership in one transaction after native I/O.
+Apply the primary and entire backup membership in one transaction after native I/O.
 Retire removed backups without deleting bindings, indexed history, or receipts.
 Re-add only the same verified retired backup identity.
-Primary and account changes retain their separate activation commands.
-Backup retries use the same request ID after a lost Save response. A new review
+New primary changes use the same idle activation path. Legacy single-folder
+approvals and account changes retain their exact separate activation commands.
+Batch retries use the same request ID after a lost Save response. A new review
 uses a new request ID; a retry cannot create another batch with the same ID.
+
+Commit scan intents with the activated membership. Dispatch only added, restored,
+or changed folders through single-location scan requests after matching startup.
+Associate the intent and request in one transaction so restart cannot submit a
+second scan. Preserve pending intents when the queue is full or no worker is
+available. Do not change old saved approvals to add automatic scans. A failed or
+incomplete scan must not roll back an active folder change or retry without an
+explicit command.
 
 Account setup writes only a new private credential file and non-secret journal
 metadata. Never return credentials or write them or credential hashes to SQLite.

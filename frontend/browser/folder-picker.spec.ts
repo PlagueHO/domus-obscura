@@ -77,7 +77,7 @@ test("folder selection uses the backend, pages safely, and does not approve a li
     }
   });
   await page.goto("/#/settings?section=music_roots");
-  await page.getByRole("button", { name: "Change…", exact: true }).click();
+  await page.getByRole("button", { name: "Change", exact: true }).click();
   await page.getByRole("button", { name: "Browse…", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Choose a folder" });
   await dialog.getByLabel("Host folder path").fill(root);
@@ -98,7 +98,9 @@ test("folder selection uses the backend, pages safely, and does not approve a li
   await expect(dialog.getByLabel("Host folder path")).toHaveValue(album);
   await dialog.getByRole("button", { name: "Use this folder", exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByLabel("Primary library folder")).toHaveValue(album);
+  await expect(
+    page.getByRole("dialog", { name: "Change primary folder" }).getByLabel("Location"),
+  ).toHaveValue(album);
   expect(inspections).toBe(0);
   expect(closes).toBe(0);
 });
@@ -137,7 +139,7 @@ test("a failed refresh clears selection and closing releases the retained listin
     }
   });
   await page.goto("/#/settings?section=music_roots");
-  await page.getByRole("button", { name: "Change…", exact: true }).click();
+  await page.getByRole("button", { name: "Change", exact: true }).click();
   await page.getByRole("button", { name: "Browse…", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Choose a folder" });
   await dialog.getByLabel("Host folder path").fill("D:\\Generated");
@@ -149,6 +151,7 @@ test("a failed refresh clears selection and closing releases the retained listin
   await expect(dialog.getByRole("button", { name: "Use this folder", exact: true })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: "Change primary folder" })).toBeVisible();
   await expect(page.getByRole("dialog", { name: "System Settings" })).toBeVisible();
   expect(closes).toBe(1);
 });
@@ -192,7 +195,7 @@ for (const [root, separator, drive] of [
       });
     });
     await page.goto("/#/settings?section=music_roots");
-    await page.getByRole("button", { name: "Change…", exact: true }).click();
+    await page.getByRole("button", { name: "Change", exact: true }).click();
     await page.getByRole("button", { name: "Browse…", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Choose a folder" });
     const path = dialog.getByLabel("Host folder path");
@@ -206,7 +209,9 @@ for (const [root, separator, drive] of [
     await open.click();
     await dialog.getByRole("treeitem", { name: "Albums", exact: true }).click();
     await dialog.getByRole("button", { name: "Use this folder", exact: true }).click();
-    await expect(page.getByLabel("Primary library folder")).toHaveValue(child);
+    await expect(
+      page.getByRole("dialog", { name: "Change primary folder" }).getByLabel("Location"),
+    ).toHaveValue(child);
     expect(requests).toEqual([
       { path: root, expected_identity: null },
       { path: root, expected_identity: null },

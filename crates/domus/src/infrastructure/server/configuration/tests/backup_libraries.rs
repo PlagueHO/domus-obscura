@@ -25,6 +25,7 @@ fn selection(
 ) -> TestResult<BackupLibrariesDraft> {
     Ok(BackupLibrariesDraft {
         expected_revision: source.active_revision().into(),
+        primary_path: None,
         backup_ids: ids,
         additions: paths
             .iter()
@@ -63,6 +64,7 @@ fn backup_library_batch_retains_media_history_and_restores_retired_identity() ->
     assert!(save(&source, selection(&source, vec![], &[])?, "no-change").is_err());
     let too_many = BackupLibrariesDraft {
         expected_revision: source.active_revision().into(),
+        primary_path: None,
         backup_ids: vec![1; 100],
         additions: vec![],
     };
@@ -164,6 +166,228 @@ fn backup_library_batch_retains_media_history_and_restores_retired_identity() ->
 
 fn library_path(location: &crate::infrastructure::store::Location) -> PathBuf {
     PathBuf::from(location.display_path.as_deref().unwrap_or(""))
+}
+
+#[test]
+fn backup_library_mixed_draft_waits_then_activates_atomically_with_exact_scan_targets() -> TestResult
+{
+    let fixture = Fixture::new(false)?;
+    let old = crate::infrastructure::permissions::private_test_directory()?;
+    let next = crate::infrastructure::permissions::private_test_directory()?;
+    let retained = crate::infrastructure::permissions::private_test_directory()?;
+    let removed = crate::infrastructure::permissions::private_test_directory()?;
+    let added = crate::infrastructure::permissions::private_test_directory()?;
+    std::fs::write(old.path().join("keep.txt"), "old media")?;
+    let source = primary(fixture.source, old.path())?;
+    let id = save(
+        &source,
+        selection(&source, vec![], &[retained.path(), removed.path()])?,
+        "initial-backups",
+    )?;
+    assert_eq!(source.begin_idle_backup_change()?, Some(id));
+    let source = source.activate_stopped_primary(id)?;
+    let mut store = source.open_store(StoreOpenMode::Existing)?;
+    let old_id = store.primary_library_selection()?.ok_or("old primary")?;
+    crate::application::scan_location(&mut store, old_id)?;
+    let before = serde_json::to_value(store.location(old_id)?)?;
+    let locations = store.locations(Page::new(0, 100)?)?;
+    let retained_id = locations
+        .iter()
+        .find(|location| library_path(location) == retained.path())
+        .ok_or("retained")?
+        .id;
+    let removed_id = locations
+        .iter()
+        .find(|location| library_path(location) == removed.path())
+        .ok_or("removed")?
+        .id;
+    let job = store.enqueue(1)?;
+    drop(store);
+    let original = std::fs::read(&source.path)?;
+    let mut draft = selection(&source, vec![retained_id], &[added.path()])?;
+    draft.primary_path = Some(next.path().to_str().ok_or("next")?.into());
+    let id = save(&source, draft, "mixed-folders")?;
+    assert_eq!(source.begin_idle_backup_change()?, None);
+    assert_eq!(std::fs::read(&source.path)?, original);
+    let mut store = source.open_store(StoreOpenMode::Existing)?;
+    assert_eq!(store.locations(Page::new(0, 100)?)?.len(), 3);
+    store.request_job_control(
+        job,
+        1,
+        crate::infrastructure::store::JobControlAction::Cancel,
+    )?;
+    drop(store);
+    assert_eq!(source.begin_idle_backup_change()?, Some(id));
+    let mut blocked = source.open_store(StoreOpenMode::Existing)?;
+    assert!(blocked.enqueue(1).is_err());
+    blocked.dispatch_library_change_scans(source.active_revision(), 64, &"a".repeat(64), Ok(()))?;
+    assert!(blocked.worker_requests(Page::new(0, 100)?)?.is_empty());
+    drop(blocked);
+    let source = source.activate_stopped_primary(id)?;
+    let store = source.open_store(StoreOpenMode::ReadCurrent)?;
+    let locations = store.locations(Page::new(0, 100)?)?;
+    assert_eq!(locations.len(), 3);
+    let new_primary = locations
+        .iter()
+        .find(|location| location.kind == "main")
+        .ok_or("new primary")?;
+    assert_eq!(library_path(new_primary), next.path());
+    let added_id = locations
+        .iter()
+        .find(|location| library_path(location) == added.path())
+        .ok_or("added")?
+        .id;
+    assert!(
+        locations
+            .iter()
+            .any(|location| location.id == retained_id && location.kind == "backup")
+    );
+    assert!(store.library_location_retired(removed_id)?);
+    assert_eq!(serde_json::to_value(store.location(old_id)?)?, before);
+    let scans = source.backup_change(id)?.scans;
+    let mut targets: Vec<_> = scans.iter().map(|scan| scan.location_id).collect();
+    targets.sort();
+    let mut expected = vec![new_primary.id, added_id];
+    expected.sort();
+    assert_eq!(targets, expected);
+    assert!(scans.iter().all(|scan| scan.state == "pending"));
+    assert_eq!(
+        std::fs::read_to_string(old.path().join("keep.txt"))?,
+        "old media"
+    );
+    source.require_configured_primary(&store)?;
+    drop(store);
+    drop(source);
+    let source = ConfigurationService::open(&fixture.path)?;
+    let mut store = source.open_store(StoreOpenMode::Existing)?;
+    source.activate_configured_primary(&mut store)?;
+    assert_eq!(source.backup_change(id)?.scans.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn backup_library_first_primary_and_backup_share_one_save() -> TestResult {
+    let fixture = Fixture::new(false)?;
+    let media = crate::infrastructure::permissions::private_test_directory()?;
+    let backup = crate::infrastructure::permissions::private_test_directory()?;
+    let mut draft = selection(&fixture.source, vec![], &[backup.path()])?;
+    draft.primary_path = Some(media.path().to_str().ok_or("media")?.into());
+    let id = save(&fixture.source, draft, "first-library")?;
+    assert_eq!(fixture.source.begin_idle_backup_change()?, Some(id));
+    let source = fixture.source.activate_stopped_primary(id)?;
+    let store = source.open_store(StoreOpenMode::ReadCurrent)?;
+    assert_eq!(store.locations(Page::new(0, 100)?)?.len(), 2);
+    assert_eq!(source.backup_change(id)?.scans.len(), 2);
+    source.require_configured_primary(&store)?;
+    Ok(())
+}
+
+#[test]
+fn backup_library_scan_dispatch_survives_queue_pressure_and_does_not_repeat_failed_work()
+-> TestResult {
+    let fixture = Fixture::new(false)?;
+    let media = crate::infrastructure::permissions::private_test_directory()?;
+    let first = crate::infrastructure::permissions::private_test_directory()?;
+    let second = crate::infrastructure::permissions::private_test_directory()?;
+    let mut draft = selection(&fixture.source, vec![], &[first.path(), second.path()])?;
+    draft.primary_path = Some(media.path().to_str().ok_or("media")?.into());
+    let id = save(&fixture.source, draft, "scan-intents")?;
+    assert_eq!(fixture.source.begin_idle_backup_change()?, Some(id));
+    let source = fixture.source.activate_stopped_primary(id)?;
+    let revision = source.active_revision().to_owned();
+    let binding = "a".repeat(64);
+    let mut store = source.open_store(StoreOpenMode::Existing)?;
+    store.dispatch_library_change_scans(&revision, 1, &binding, Ok(()))?;
+    let scans = store.library_change_scans(id)?;
+    assert_eq!(
+        scans.iter().filter(|scan| scan.state == "queued").count(),
+        1
+    );
+    assert_eq!(
+        scans.iter().filter(|scan| scan.state == "pending").count(),
+        2
+    );
+    assert!(
+        scans
+            .iter()
+            .filter(|scan| scan.state == "pending")
+            .all(|scan| scan.last_error.is_some())
+    );
+    drop(store);
+    let mut store = source.open_store(StoreOpenMode::Existing)?;
+    store.dispatch_library_change_scans(&revision, 1, &binding, Ok(()))?;
+    assert_eq!(store.worker_requests(Page::new(0, 100)?)?.len(), 1);
+    let host = store.start_worker_host("scan-test", &revision)?;
+    let claim = store
+        .claim_worker_request(&host, "scan")?
+        .ok_or("scan request")?;
+    let failed_location = match claim.request.operation {
+        crate::infrastructure::production_worker::WorkerOperation::Scan { location_id } => {
+            location_id
+        }
+        _ => return Err("wrong scan operation".into()),
+    };
+    store.finish_worker_request(&claim, "failed", Some("Generated scan failure"))?;
+    store.dispatch_library_change_scans(&revision, 1, &binding, Ok(()))?;
+    assert_eq!(store.worker_requests(Page::new(0, 100)?)?.len(), 1);
+    let failed = store
+        .library_change_scans(id)?
+        .into_iter()
+        .find(|scan| scan.location_id == failed_location)
+        .ok_or("failed scan")?;
+    assert_eq!(failed.state, "failed");
+    assert_eq!(failed.last_error.as_deref(), Some("Generated scan failure"));
+    assert_eq!(store.primary_library_change(id)?.state, "active");
+    store.dismiss_worker(claim.request.id)?;
+    for _ in 0..2 {
+        store.dispatch_library_change_scans(&revision, 1, &binding, Ok(()))?;
+        let claim = store
+            .claim_worker_request(&host, "scan")?
+            .ok_or("next scan")?;
+        let location_id = match claim.request.operation {
+            crate::infrastructure::production_worker::WorkerOperation::Scan { location_id } => {
+                location_id
+            }
+            _ => return Err("wrong scan operation".into()),
+        };
+        assert_ne!(location_id, failed_location);
+        crate::application::scan_location(&mut store, location_id)?;
+        store.finish_worker_request(&claim, "complete", None)?;
+    }
+    store.dispatch_library_change_scans(&revision, 1, &binding, Ok(()))?;
+    assert_eq!(store.worker_requests(Page::new(0, 100)?)?.len(), 3);
+    assert_eq!(store.primary_library_change(id)?.state, "active");
+    Ok(())
+}
+
+#[test]
+fn backup_library_mixed_review_rejects_primary_collision_and_replacement() -> TestResult {
+    let fixture = Fixture::new(false)?;
+    let old = crate::infrastructure::permissions::private_test_directory()?;
+    let next_parent = crate::infrastructure::permissions::private_test_directory()?;
+    let next = next_parent.path().join("next");
+    std::fs::create_dir(&next)?;
+    let backup = crate::infrastructure::permissions::private_test_directory()?;
+    let source = primary(fixture.source, old.path())?;
+    let mut collision = selection(&source, vec![], &[&next])?;
+    collision.primary_path = Some(next.to_str().ok_or("next")?.into());
+    assert!(source.inspect_backup_libraries(collision).is_err());
+    let mut draft = selection(&source, vec![], &[backup.path()])?;
+    draft.primary_path = Some(next.to_str().ok_or("next")?.into());
+    let id = save(&source, draft, "replace-primary")?;
+    std::fs::rename(&next, next_parent.path().join("original"))?;
+    std::fs::create_dir(&next)?;
+    let original = std::fs::read(&source.path)?;
+    assert_eq!(source.begin_idle_backup_change()?, Some(id));
+    let source = source.activate_stopped_primary(id)?;
+    assert_eq!(source.backup_change(id)?.state, "failed");
+    let store = source.open_store(StoreOpenMode::ReadCurrent)?;
+    let locations = store.locations(Page::new(0, 100)?)?;
+    assert_eq!(locations.len(), 1);
+    assert_eq!(library_path(&locations[0]), old.path());
+    assert!(source.backup_change(id)?.scans.is_empty());
+    assert_eq!(std::fs::read(&source.path)?, original);
+    Ok(())
 }
 
 #[test]
@@ -345,6 +569,7 @@ fn backup_library_published_batch_recovers_once_and_saved_retry_keeps_its_id() -
             .source
             .inspect_backup_libraries(BackupLibrariesDraft {
                 expected_revision: locked.source.active_revision().into(),
+                primary_path: None,
                 backup_ids: vec![],
                 additions: vec![],
             })

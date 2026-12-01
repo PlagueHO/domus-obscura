@@ -12,25 +12,18 @@ import type { AudioProfile } from "../src/generated/AudioProfile";
 const origin = "http://127.0.0.1:4174";
 const guards = { Origin: origin, "x-domus-csrf": "1" };
 
-for (const backup of [false]) {
-  test(`${backup ? "backup" : "primary"} location requires exact review and a separate coordinated restart`, async ({
+for (const backup of [false, true]) {
+  test(`legacy ${backup ? "backup" : "primary"} approval requires its exact separate coordinated restart`, async ({
     page,
   }, testInfo) => {
     const path = backup ? "\\\\fixture\\Backup" : "D:\\Generated-fixture\\Music";
     const role = backup ? "backup library" : "primary library";
     const title = backup ? "Backup library" : "Primary library";
-    const roleInput = backup ? { backup: true } : {};
     await page.setViewportSize({
       width: testInfo.project.name === "narrow" ? 375 : 1280,
       height: 900,
     });
-    let finishInspection!: () => void;
-    const inspection = new Promise<void>((resolve) => {
-      finishInspection = resolve;
-    });
     let state = "approved";
-    let inspections = 0;
-    let approvals = 0;
     let activations = 0;
     const saved = () => ({
       id: 12,
@@ -48,43 +41,15 @@ for (const backup of [false]) {
           json: {
             available: true,
             reason: null,
-            pending_change_id: approvals && state !== "active" ? 12 : null,
+            pending_change_id: state !== "active" ? 12 : null,
             pending_backup: backup,
             pending_backup_set: false,
-          },
-        });
-      } else if (endpoint.endsWith("/inspect")) {
-        inspections++;
-        expect(route.request().postDataJSON()).toEqual({ path, ...roleInput });
-        await inspection;
-        await route.fulfill({
-          json: {
-            path,
-            expected_revision: "a".repeat(64),
-            previous_location_id: 1,
-            review_token: "c".repeat(64),
-            storage_layout: [
-              { role: "Application storage", path: "D:\\Generated-fixture\\application" },
-              { role: backup ? "New backup library (scan only)" : "New primary library", path },
-            ],
           },
         });
       } else if (endpoint.endsWith("/activate")) {
         activations++;
         state = "active";
         await route.fulfill({ status: 202, json: null });
-      } else if (endpoint.endsWith("/changes")) {
-        approvals++;
-        expect(route.request().postDataJSON()).toEqual({
-          path,
-          expected_revision: "a".repeat(64),
-          previous_location_id: 1,
-          review_token: "c".repeat(64),
-          confirm_separation: true,
-          ...roleInput,
-        });
-        expect(route.request().headers()["x-domus-csrf"]).toBe("1");
-        await route.fulfill({ json: saved() });
       } else {
         await route.fulfill({ json: saved() });
       }
@@ -94,60 +59,22 @@ for (const backup of [false]) {
       name: backup ? "Backup libraries" : title,
       exact: true,
     });
-    const change = card.getByRole("button", {
-      name: backup ? "Add backup" : "Change…",
-      exact: true,
-    });
-    await expect(change).toHaveAttribute("aria-expanded", "false");
-    await change.click();
-    const form = page.getByRole("region", {
-      name: `${backup ? "Add" : "Change"} ${role}`,
-      exact: true,
-    });
-    const field = form.getByRole("textbox", { name: `${title} folder` });
-    await expect(field).toBeEnabled();
-    await expect(form.getByRole("button", { name: "Browse…" })).toBeEnabled();
-    await field.fill(path);
-    const check = form.getByRole("button", { name: "Check", exact: true });
-    try {
-      await check.click();
-      await expect(check).toHaveAttribute("aria-busy", "true");
-      await expect(check).toBeDisabled();
-      await expect(check.locator(".button-spinner")).toBeVisible();
-    } finally {
-      finishInspection();
-    }
-    const save = page
-      .getByRole("group", { name: "Settings save actions" })
-      .getByRole("button", { name: `Save ${role} change`, exact: true });
-    if (backup) {
-      await expect(form.getByText("New backup library (scan only)", { exact: true })).toBeVisible();
-      await expect(save).toBeDisabled();
-      await form.getByRole("checkbox", { name: /I confirm/ }).check();
-    }
-    await expect(save).toBeEnabled();
-    await expect(form.getByText(`Ready: ${path}`, { exact: false })).toBeVisible();
+    await expect(
+      card.getByRole("button", { name: backup ? "Add backup" : "Change", exact: true }),
+    ).toBeDisabled();
+    await card.getByRole("button", { name: "Check saved change", exact: true }).click();
+    await expect(card.getByText(path, { exact: true })).toBeVisible();
     await page.screenshot({
       path: test.info().outputPath(`${backup ? "backup" : "primary"}-library-review.png`),
       fullPage: true,
     });
-    await save.click();
     await expect(
-      form.getByText(`${title} change saved, not yet active`, { exact: true }),
+      card.getByText(`${title} change saved, not yet active`, { exact: true }),
     ).toBeVisible();
-    expect(inspections).toBe(1);
-    expect(approvals).toBe(1);
     expect(activations).toBe(0);
-    if (backup) {
-      await page.reload();
-      await expect(
-        page.getByRole("region", { name: "Change primary library", exact: true }),
-      ).toHaveCount(0);
-      await form.getByRole("button", { name: "Check saved change" }).click();
-    }
-    await form.getByRole("button", { name: `Restart and apply ${role}`, exact: true }).click();
+    await card.getByRole("button", { name: `Restart and apply ${role}`, exact: true }).click();
     await expect(
-      form.getByText(backup ? "Backup library added" : "Primary library changed", { exact: true }),
+      card.getByText(backup ? "Backup library added" : "Primary library changed", { exact: true }),
     ).toBeVisible();
     expect(activations).toBe(1);
     expect(
@@ -178,9 +105,20 @@ test("startup wizard saves missing output policy without scanning media", async 
   expect((await (await page.request.get("/api/settings")).json()).version).toBe(1);
 });
 
-test("library folder settings separate registration from primary-led scans and backup checks", async ({
+test("library folder settings keep manual primary-led scans and backup checks available", async ({
   page,
 }, testInfo) => {
+  await page.route("**/api/library/primary/control", (route) =>
+    route.fulfill({
+      json: {
+        available: true,
+        reason: null,
+        pending_change_id: null,
+        pending_backup: false,
+        pending_backup_set: false,
+      },
+    }),
+  );
   await page.setViewportSize({
     width: testInfo.project.name === "narrow" ? 375 : 1280,
     height: 900,
@@ -188,34 +126,22 @@ test("library folder settings separate registration from primary-led scans and b
   await page.goto("/#/settings?section=music_roots");
   const primary = page.getByRole("region", { name: "Primary library", exact: true });
   const backups = page.getByRole("region", { name: "Backup libraries", exact: true });
-  await expect(primary.getByRole("table", { name: "Current primary folder" })).toBeVisible();
+  await expect(primary.locator(".library-folder-path").first()).toBeVisible();
   const backupFolders = backups.getByRole("table", { name: "Backup folders" });
   await expect(backupFolders.getByRole("cell", { name: /backup/i }).first()).toBeVisible();
-  const change = primary.getByRole("button", { name: "Change…", exact: true });
+  const change = primary.getByRole("button", { name: "Change", exact: true });
   const add = backups.getByRole("button", { name: "Add backup", exact: true });
   expect((await change.boundingBox())?.width).toBe((await add.boundingBox())?.width);
-  for (const button of [change, add]) {
-    const spacing = await button.evaluate((element) => {
-      const header = element.closest("header")!;
-      const outer = header.getBoundingClientRect();
-      const inner = element.getBoundingClientRect();
-      return [
-        inner.top - outer.top,
-        outer.bottom - inner.bottom - parseFloat(getComputedStyle(header).borderBottomWidth),
-      ];
-    });
-    expect(spacing[0]).toBeCloseTo(2);
-    expect(spacing[1]).toBeCloseTo(2);
-  }
+  expect((await add.boundingBox())!.y).toBeGreaterThan((await backupFolders.boundingBox())!.y);
   await expect(page.getByRole("textbox", { name: "Server folder path", exact: true })).toHaveCount(
     0,
   );
   await expect(page.getByRole("button", { name: /^Scan / })).toHaveCount(0);
   await add.click();
-  await expect(backups.getByRole("textbox", { name: "Backup library folder" })).toBeVisible();
+  const dialog = page.getByRole("dialog", { name: "Add backup folder", exact: true });
+  await expect(dialog.getByRole("textbox", { name: "Location" })).toBeVisible();
   await expect(backups.getByRole("combobox", { name: "Library folder" })).toHaveCount(0);
-  await expect(backups.getByRole("button", { name: "Add backup", exact: true })).toHaveCount(0);
-  await backups.getByRole("button", { name: "Close form" }).click();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
   await page.screenshot({ path: test.info().outputPath("library-folders.png"), fullPage: true });
   const scans = page.getByRole("link", { name: "Open Library scans", exact: true });
   await expect(scans).toHaveAttribute("title", "Open Library scans");
