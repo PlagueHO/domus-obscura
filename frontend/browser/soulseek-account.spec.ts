@@ -113,6 +113,60 @@ test("lost account-save response is confirmed internally without another submiss
   expect(saves).toBe(1);
 });
 
+test("a refresh during save cannot replace the saved account baseline", async ({ page }) => {
+  let state = { ...initial, configured: true, username: "generated-original-user" };
+  let reads = 0;
+  const saves: { expected_revision: string; password: string | null }[] = [];
+  let releaseSave!: () => void;
+  const saveGate = new Promise<void>((resolve) => {
+    releaseSave = resolve;
+  });
+  await page.route(endpoint, async (route) => {
+    if (route.request().method() === "POST") {
+      const body = route.request().postDataJSON();
+      saves.push(body);
+      await saveGate;
+      state = {
+        ...state,
+        username: body.username,
+        request_token: body.request_token,
+        revision: String(saves.length).repeat(64),
+      };
+    } else {
+      reads++;
+    }
+    await route.fulfill({ json: state });
+  });
+  await page.goto("/#/settings?section=music_acquisition");
+  const { form, username, password, save } = controls(page);
+  await expect(username).toHaveValue("generated-original-user");
+  await username.fill("generated-overlap-user");
+  await save.click();
+  await expect.poll(() => saves.length).toBe(1);
+  try {
+    const card = page
+      .locator('[data-slot="header-card"]')
+      .filter({ has: page.getByRole("heading", { name: "Soulseek account", exact: true }) });
+    await card.getByRole("button", { name: "Refresh settings", exact: true }).click();
+    await expect.poll(() => reads).toBe(2);
+    await expect(form.getByText("Loading account settings…", { exact: true })).toHaveCount(0);
+  } finally {
+    releaseSave();
+  }
+  await expect(form.getByText("Account saved.", { exact: true })).toBeVisible();
+  await expect(username).toHaveValue("generated-overlap-user");
+  await expect(password).toHaveValue("");
+  await expect(password).toHaveAttribute("placeholder", "••••••••");
+  await expect(save).toBeDisabled();
+  await username.fill("generated-followup-user");
+  await save.click();
+  await expect(form.getByText("Account saved.", { exact: true })).toBeVisible();
+  await expect(username).toHaveValue("generated-followup-user");
+  await expect(save).toBeDisabled();
+  expect(saves).toHaveLength(2);
+  expect(saves[1]).toMatchObject({ expected_revision: "1".repeat(64), password: null });
+});
+
 test("an uncertain save retries the same request and cannot claim another browser's save", async ({
   page,
 }) => {
