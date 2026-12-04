@@ -452,7 +452,6 @@ pub async fn run(path: &Path) -> Result<()> {
     let mut source = source;
     loop {
         let mut primary_change = None;
-        let mut account_change = None;
         let startup = async {
             children.push(ManagedChild::start("api", path, source.active_revision())?);
             children
@@ -544,27 +543,6 @@ pub async fn run(path: &Path) -> Result<()> {
                             Err(error) => reply_to_control(&mut connection, json!({"error":error.to_string()})).await,
                         }
                     }
-                    Ok(Ok(command)) if account_change_id(&command).is_some() => {
-                        let requested = account_change_id(&command).ok_or(Error::Internal("account command ID missing"))?;
-                        let approved = tokio::task::block_in_place(|| {
-                            source.require_editable()?;
-                            if source.read()?.saved_revision != source.active_revision() {
-                                return Err(Error::Conflict("Host configuration changed. Check it before applying an account.".into()));
-                            }
-                            let store = source.open_store(crate::infrastructure::store::StoreOpenMode::ReadCurrent)?;
-                            Ok::<_, Error>(store.pending_soulseek_account_change()? == Some(requested)
-                                && store.soulseek_account_change(requested)?.state == "approved")
-                        });
-                        match approved {
-                            Ok(true) => {
-                                write_response(&mut connection, json!({"state":"restarting","change_id":requested})).await?;
-                                account_change = Some(requested);
-                                break Ok(());
-                            }
-                            Ok(false) => reply_to_control(&mut connection, json!({"error":"The requested account change is no longer approved. Check its saved result."})).await,
-                            Err(error) => reply_to_control(&mut connection, json!({"error":error.to_string()})).await,
-                        }
-                    }
                     _ => {
                         reply_to_control(&mut connection, json!({"error": "invalid or timed-out local command"})).await;
                     }
@@ -595,16 +573,6 @@ pub async fn run(path: &Path) -> Result<()> {
             children.clear();
             source = tokio::task::block_in_place(|| source.activate_stopped_primary(id))?;
             origin.clone_from(&source.active.origin);
-            continue;
-        }
-        if let Some(id) = account_change {
-            result?;
-            children.clear();
-            // Account activation can change only the account reference, not the browser origin.
-            source = tokio::task::block_in_place(|| source.activate_stopped_soulseek_account(id))
-                .map_err(|_| Error::Conflict(
-                    "Soulseek account activation could not finish safely. Keep all components stopped and check the saved activation state.".into(),
-                ))?;
             continue;
         }
         tokio::task::block_in_place(|| drop(listener));
@@ -713,19 +681,8 @@ fn primary_change_id(command: &str) -> Option<i64> {
         .filter(|id| *id > 0)
 }
 
-fn account_change_id(command: &str) -> Option<i64> {
-    command
-        .strip_prefix("account:")?
-        .parse::<i64>()
-        .ok()
-        .filter(|id| *id > 0)
-}
-
 pub async fn control(path: &Path, command: &str) -> Result<Value> {
-    if !["stop", "status", "logs"].contains(&command)
-        && primary_change_id(command).is_none()
-        && account_change_id(command).is_none()
-    {
+    if !["stop", "status", "logs"].contains(&command) && primary_change_id(command).is_none() {
         return Err(Error::InvalidInput(
             "unknown local control operation".into(),
         ));
@@ -995,18 +952,6 @@ mod tests {
             "primary:9223372036854775808",
         ] {
             assert_eq!(primary_change_id(command), None);
-        }
-        assert_eq!(
-            account_change_id("account:9223372036854775807"),
-            Some(i64::MAX)
-        );
-        for command in [
-            "account",
-            "account:0",
-            "account:-1",
-            "account:9223372036854775808",
-        ] {
-            assert_eq!(account_change_id(command), None);
         }
         Ok(())
     }

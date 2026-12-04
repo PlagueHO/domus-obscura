@@ -1,262 +1,167 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { SoulseekAccountStatus } from "../src/generated/SoulseekAccountStatus";
-import type { SoulseekAccountChange } from "../src/generated/SoulseekAccountChange";
 import type { SaveSoulseekAccount } from "../src/generated/SaveSoulseekAccount";
 import { ApiError, request } from "./api";
 import { useCommand, useResource } from "./hooks";
-import { Alert, Button, SettingsRow, SettingsSaveButton } from "./components/ui";
+import { Alert, SettingsRow, SettingsSaveButton } from "./components/ui";
 
 const endpoint = "/api/system/soulseek-account";
-
-function isRejected(error: unknown) {
-  return error instanceof ApiError && error.status >= 400 && error.status < 500;
-}
+const isRejected = (error: unknown) =>
+  error instanceof ApiError && error.status >= 400 && error.status < 500;
 
 export function SoulseekAccount({
   disabled,
-  onChanged,
+  refreshKey = 0,
 }: {
   disabled: boolean;
-  onChanged: () => void;
+  refreshKey?: number;
 }) {
   const formId = useId();
   const status = useResource(
     (signal) => request<SoulseekAccountStatus>(endpoint, { signal }),
-    "soulseek-account",
+    `soulseek-account:${refreshKey}`,
   );
-  const [username, setUsername] = useState("");
+  const [saved, setSaved] = useState<{
+    base: SoulseekAccountStatus | undefined;
+    value: SoulseekAccountStatus;
+  }>();
+  const [usernameDraft, setUsername] = useState<string>();
   const [password, setPassword] = useState("");
-  const [change, setChange] = useState<SoulseekAccountChange>();
-  const [watchId, setWatchId] = useState<number>();
-  const [watchError, setWatchError] = useState<unknown>();
-  const [unknownSave, setUnknownSave] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
+  const [notice, setNotice] = useState(false);
+  const pending = useRef<SaveSoulseekAccount | undefined>(undefined);
   const command = useCommand();
-  const changed = useRef(onChanged);
-  changed.current = onChanged;
-  const pendingId =
-    change && ["preparing", "approved", "activating"].includes(change.state)
-      ? change.id
-      : status.data?.pending_change_id;
-  const available = !disabled && !status.loading && !status.error && status.data?.available;
-  const busy = command.busy || watchId !== undefined;
-  const canSave = available && !busy && Boolean(username && password);
-  const canCheckStatus = pendingId != null || unknownSave || Boolean(watchError || status.error);
+  const current =
+    !status.loading && !status.error
+      ? saved?.base === status.data
+        ? saved?.value
+        : status.data
+      : undefined;
+  const username = usernameDraft ?? current?.username ?? "";
+  const available = !disabled && current?.available;
+  const dirty = username !== (current?.username ?? "") || password !== "";
+  const canSave =
+    available &&
+    !command.busy &&
+    (uncertain || (dirty && username && (current?.configured || password)));
 
-  useEffect(() => {
-    if (watchId === undefined) return;
-    const abort = new AbortController();
-    const deadline = Date.now() + 120_000;
-    let timer: ReturnType<typeof setTimeout>;
-    const poll = async () => {
+  async function save() {
+    if (!current) return;
+    const body = pending.current ?? {
+      expected_revision: current.revision,
+      request_token: crypto.randomUUID().replaceAll("-", ""),
+      username,
+      password: password || null,
+    };
+    pending.current = body;
+    setNotice(false);
+    let rejected = false;
+    try {
+      let result: SoulseekAccountStatus;
       try {
-        const result = await request<SoulseekAccountChange>(`${endpoint}/changes/${watchId}`, {
-          signal: AbortSignal.any([abort.signal, AbortSignal.timeout(5000)]),
+        result = await request<SoulseekAccountStatus>(endpoint, {
+          body,
+          signal: AbortSignal.timeout(10_000),
         });
-        if (abort.signal.aborted) return;
-        setChange(result);
-        if (result.state === "active" || result.state === "failed") {
-          setWatchId(undefined);
-          status.refresh();
-          changed.current();
-          return;
-        }
       } catch (error) {
-        if (abort.signal.aborted) return;
-        if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
-          setWatchError(error);
-          setWatchId(undefined);
-          return;
+        if (isRejected(error)) {
+          rejected = true;
+          throw error;
         }
-        if (Date.now() >= deadline) {
-          setWatchError(error);
-          setWatchId(undefined);
-          return;
-        }
+        result = await request<SoulseekAccountStatus>(endpoint, {
+          signal: AbortSignal.timeout(5000),
+        });
+        if (result.request_token !== body.request_token) throw error;
       }
-      if (Date.now() >= deadline) {
-        setWatchError(
-          new Error(
-            "Account activation is not confirmed. Check the saved change before restarting or saving another account.",
-          ),
+      if (result.request_token !== body.request_token) {
+        rejected = true;
+        throw new ApiError(
+          409,
+          "Another administrator changed the account. Refresh settings before saving again.",
         );
-        setWatchId(undefined);
-        return;
       }
-      timer = setTimeout(() => void poll(), 1500);
-    };
-    void poll();
-    return () => {
-      abort.abort();
-      clearTimeout(timer);
-    };
-  }, [watchId, status.refresh]);
+      setSaved({ base: status.data, value: result });
+      setUsername(undefined);
+      setPassword("");
+      setUncertain(false);
+      setNotice(true);
+      pending.current = undefined;
+      body.password = null;
+    } catch (error) {
+      if (rejected) {
+        pending.current = undefined;
+        body.password = null;
+        setUncertain(false);
+      } else {
+        setUncertain(true);
+      }
+      throw error;
+    }
+  }
 
   return (
     <section className="soulseek-account" aria-label="Soulseek account credentials">
-      <Alert error={status.error || watchError || (change?.state !== "active" && command.error)} />
-      {status.loading && <p role="status">Checking account settings…</p>}
-      {!status.loading && status.data?.reason && <p role="status">{status.data.reason}</p>}
-      {!status.loading && !status.error && status.data && (
-        <p role="status">
-          {status.data.configured
-            ? "An account is configured on this host. Connection not tested."
-            : "No Soulseek account is configured."}
-        </p>
+      <Alert error={status.error || command.error} />
+      {status.loading && <p role="status">Loading account settings…</p>}
+      {current?.reason && <p role="status">{current.reason}</p>}
+      {uncertain && (
+        <p role="status">Save is not confirmed. Select Save account to retry the same request.</p>
       )}
-      {unknownSave && (
-        <p role="status">
-          The save result is not confirmed. Check account status before submitting again.
-        </p>
-      )}
-      {change && (
-        <div role="status">
-          <strong>
-            {change.state === "active"
-              ? "Account applied. No login was started."
-              : change.state === "failed"
-                ? "Account change failed or was cancelled"
-                : change.state === "activating"
-                  ? "Applying saved account"
-                  : change.state === "preparing"
-                    ? "Account save is incomplete"
-                    : "Account saved, not yet active"}
-          </strong>
-          {change.last_error && <p className="warning">{change.last_error}</p>}
-        </div>
-      )}
-      {watchId !== undefined && <p role="status">Waiting for the API and worker to restart…</p>}
-      {canCheckStatus && (
-        <div className="actions">
-          <Button
-            variant="secondary"
-            disabled={busy}
-            onClick={() =>
-              void command.run(async () => {
-                const current = await request<SoulseekAccountStatus>(endpoint);
-                const id = current.pending_change_id ?? change?.id;
-                if (id != null) {
-                  const saved = await request<SoulseekAccountChange>(`${endpoint}/changes/${id}`);
-                  setChange(saved);
-                  if (saved.state === "activating") setWatchId(saved.id);
-                }
-                setUnknownSave(false);
-                setWatchError(undefined);
-                status.refresh();
-                changed.current();
-              })
-            }
-          >
-            Check account status
-          </Button>
-          {pendingId != null && change?.state === "approved" && (
-            <Button
-              disabled={busy || !available}
-              onClick={() =>
-                void command.run(async () => {
-                  setWatchError(undefined);
-                  try {
-                    await request<void>(`${endpoint}/changes/${change.id}/activate`, { body: {} });
-                  } catch (error) {
-                    if (!isRejected(error)) setWatchId(change.id);
-                    throw error;
-                  }
-                  setWatchId(change.id);
-                })
-              }
-            >
-              Restart and apply account
-            </Button>
+      {notice && !dirty && current && <p role="status">Account saved.</p>}
+      <form
+        id={formId}
+        autoComplete="off"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (canSave) void command.run(save);
+        }}
+      >
+        <SettingsRow label="Username">
+          {(control) => (
+            <input
+              {...control}
+              name="soulseek-username"
+              value={username}
+              required
+              maxLength={30}
+              autoComplete="username"
+              autoCapitalize="none"
+              spellCheck={false}
+              disabled={command.busy || uncertain || !available}
+              onChange={(event) => {
+                setUsername(event.target.value);
+                setNotice(false);
+              }}
+            />
           )}
-          {pendingId != null && (change?.state === "approved" || change?.state === "preparing") && (
-            <Button
-              variant="secondary"
-              disabled={busy || disabled || status.loading || Boolean(status.error)}
-              onClick={() =>
-                void command.run(async () => {
-                  setChange(
-                    await request<SoulseekAccountChange>(
-                      `${endpoint}/changes/${pendingId}/cancel`,
-                      {
-                        body: {},
-                      },
-                    ),
-                  );
-                  status.refresh();
-                })
-              }
-            >
-              Cancel saved account
-            </Button>
-          )}
-        </div>
-      )}
-      {pendingId != null && !change && (
-        <p role="status">An account change is pending. Check account status to review it.</p>
-      )}
-      {pendingId == null && !unknownSave && (
-        <form
-          id={formId}
-          autoComplete="off"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!canSave || !status.data) return;
-            const body: SaveSoulseekAccount = {
-              expected_revision: status.data.active_revision,
-              username,
-              password,
-            };
-            setPassword("");
-            void command.run(async () => {
-              setChange(undefined);
-              try {
-                setChange(await request<SoulseekAccountChange>(`${endpoint}/changes`, { body }));
-              } catch (error) {
-                if (!isRejected(error)) setUnknownSave(true);
-                throw error;
-              } finally {
-                body.password = "";
-                status.refresh();
-              }
-            });
-          }}
+        </SettingsRow>
+        <SettingsRow
+          label="Password"
+          hint={current?.configured ? "Leave unchanged to keep the saved password." : undefined}
         >
-          <SettingsRow label="Soulseek username">
-            {(control) => (
-              <input
-                {...control}
-                name="soulseek-username"
-                value={username}
-                required
-                maxLength={30}
-                autoComplete="username"
-                autoCapitalize="none"
-                spellCheck={false}
-                disabled={busy || !available}
-                onChange={(event) => setUsername(event.target.value)}
-              />
-            )}
-          </SettingsRow>
-          <SettingsRow label="Soulseek password">
-            {(control) => (
-              <input
-                {...control}
-                name="soulseek-password"
-                type="password"
-                value={password}
-                required
-                maxLength={128}
-                autoComplete="new-password"
-                disabled={busy || !available}
-                onChange={(event) => setPassword(event.target.value)}
-              />
-            )}
-          </SettingsRow>
-          <p>Saving stores the account on this host. It does not sign in or enable downloads.</p>
-          <SettingsSaveButton form={formId} type="submit" disabled={!canSave} busy={command.busy}>
-            Save account
-          </SettingsSaveButton>
-        </form>
-      )}
+          {(control) => (
+            <input
+              {...control}
+              name="soulseek-password"
+              type="password"
+              value={password}
+              placeholder={current?.configured ? "••••••••" : undefined}
+              required={!current?.configured}
+              maxLength={128}
+              autoComplete="new-password"
+              disabled={command.busy || uncertain || !available}
+              onChange={(event) => {
+                setPassword(event.target.value);
+                setNotice(false);
+              }}
+            />
+          )}
+        </SettingsRow>
+        <p>Saving stores the account. It does not sign in or enable downloads.</p>
+        <SettingsSaveButton form={formId} type="submit" disabled={!canSave} busy={command.busy}>
+          Save account
+        </SettingsSaveButton>
+      </form>
     </section>
   );
 }

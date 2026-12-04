@@ -52,8 +52,8 @@ permissions. Only this operator procedure
 can change `system_settings_read_only`; browser requests cannot change it.
 Do not restart a service or edit a live external configuration without approval.
 
-Confirmed library folder and Soulseek account changes are narrow
-application-owned exceptions. The folder picker uses existing host SMB/NFS
+Confirmed library folder changes are a narrow application-owned exception.
+Account saves do not edit host JSON. The folder picker uses existing host SMB/NFS
 access. It does not configure network connections, credentials or mounts.
 Do not treat browsing or transport configuration support as library approval.
 The native supervisor drains the worker and API, validates the exact approved
@@ -77,7 +77,7 @@ Apply the primary and entire backup membership in one transaction after native I
 Retire removed backups without deleting bindings, indexed history, or receipts.
 Re-add only the same verified retired backup identity.
 New primary changes use the same idle activation path. Legacy single-folder
-approvals and account changes retain their exact separate activation commands.
+approvals retain their exact separate activation command.
 Batch retries use the same request ID after a lost Save response. A new review
 uses a new request ID; a retry cannot create another batch with the same ID.
 
@@ -95,18 +95,25 @@ incomplete scan must not roll back an active folder change or retry without an
 explicit command.
 
 Account setup writes only a new private credential file and non-secret journal
-metadata. Never return credentials or write them or credential hashes to SQLite.
-Account activation changes only `soulseek_account` in host JSON. Its reference
-binds to the exact journal ID, checked file identity and candidate revision.
-The supervisor accepts only `account:<exact-change-id>`, stops the worker and API,
-validates the candidate, publishes it, then restarts both. Saving and activation
-cannot enable capabilities, log in, test an account, download, or share files.
-Supervisor diagnostics report account activation failures without raw error
-details. The readiness line reports only the configured browser origin.
-Refuse changes while local acquisition, worker acquisition, a sharing account,
-sharing access or a listener is configured. Keep failed and interrupted files for
-explicit operator inspection. Do not replace or edit an existing account file.
-An incomplete save can be cancelled; an uncertain activation cannot.
+metadata. Never return passwords or write account names, passwords or credential
+hashes to SQLite. Account status may return only the selected account name,
+read through the same no-follow handle whose approved file identity was checked.
+Bound that read and clear its temporary bytes. A missing or replaced account file
+must fail the status read instead of returning retained account information.
+Keep parsed password cleanup on the credential owner, including error paths.
+Save immediately selects a new immutable account file while work remains
+unfinished. It does not stop admission, edit JSON, restart components, enable
+capabilities, log in, test an account, download, or share files. Keep fields visible.
+An omitted replacement password retains the reviewed saved password.
+Bind Save to the current host and account version. Serialize writers with the
+dedicated cross-process account lock, not the worker or job lock. Retain the
+request ID with non-secret intent before creating the file. Exact retries cannot
+create a second version or overwrite a newer account edit. Fail only a preparing
+record after a write error; an uncertain committed approval stays saved.
+Keep failed and interrupted files. Never replace or edit an existing credential file.
+Legacy uncertain activation requires recovery against its exact published
+configuration; do not silently select it. New saves have no activation endpoint
+or supervisor command. Legacy approved account files remain saved settings.
 
 Other application components cannot update existing host JSON. The old save and
 API-only reload routes return `410 Gone`, with browser guards still active.
@@ -135,8 +142,12 @@ root. An explicit sharing account must match the acquisition account when both
 are configured; otherwise sharing can reuse the acquisition account.
 
 For separate operator-enabled Soulseek services, an omitted `credentials_file`
-uses the explicitly selected `soulseek_account` file. Never override an explicit
-credential-file reference. Do not supply a fallback account without a selection.
+resolves the current saved account when each client is constructed. Never
+override an explicit credential-file reference or invent a missing account.
+Pin the resulting immutable file for that client's work and reconnects. Acquisition
+using an existing shared client uses that client's pinned account, not a newly
+selected identity. Do not stop or replace a sharing runtime through the worker's
+global stop flag to refresh credentials.
 Server address, plaintext-login acknowledgement, staging and service enablement
 remain explicit operator configuration.
 

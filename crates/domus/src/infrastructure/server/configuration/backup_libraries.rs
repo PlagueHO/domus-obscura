@@ -1,6 +1,7 @@
 use super::primary_library::PrimaryLibraryDraft;
 use super::{ConfigurationService, MAXIMUM, digest};
 use crate::domain::Page;
+use crate::infrastructure::filesystem::RelationshipConfirmation;
 use crate::infrastructure::store::StoreOpenMode;
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -21,7 +22,7 @@ pub struct BackupLibrariesDraft {
 pub struct BackupLibrariesPreview {
     pub draft: BackupLibrariesDraft,
     pub review_token: String,
-    pub confirmation_paths: Vec<String>,
+    pub confirmations: Vec<RelationshipConfirmation>,
     pub scan_only_paths: Vec<String>,
 }
 
@@ -122,7 +123,7 @@ impl ConfigurationService {
                 "The folders changed. Review the folder changes again.".into(),
             ));
         }
-        if !preview.confirmation_paths.is_empty() && !request.confirm_separation {
+        if !preview.confirmations.is_empty() && !request.confirm_separation {
             return Err(Error::InvalidInput(
                 "Confirm the exact folder relationships before saving.".into(),
             ));
@@ -200,12 +201,14 @@ impl ConfigurationService {
         let store = self.open_store(StoreOpenMode::ReadCurrent)?;
         let locations = store.locations(Page::new(0, 100)?)?;
         let primary = locations.iter().find(|location| location.kind == "main");
-        let mut storage = self
+        let active_storage = self
             .active
             .storage
-            .clone()
+            .as_ref()
             .ok_or(Error::Internal("storage selection missing"))?;
-        let mut confirmation_paths = BTreeSet::new();
+        let active_digest = active_storage.selection_digest()?;
+        let mut storage = active_storage.clone();
+        let mut confirmations = BTreeSet::new();
         let mut scan_only_paths = Vec::new();
         let mut new_locations = 0;
         let selected_primary = if let Some(path) = &request.primary_path {
@@ -297,9 +300,37 @@ impl ConfigurationService {
                 .iter()
                 .filter(|target| request.additions.contains(&target.path)),
         ) {
-            for other in client.required_relationship_confirmations(&target.root_id)? {
-                confirmation_paths.insert(other);
-                confirmation_paths.insert(target.path.clone());
+            for pair in client.required_relationship_confirmations(&target.root_id)? {
+                let established = active_storage.topology_assurances.iter().any(|assurance| {
+                    assurance.selection_digest == active_digest
+                        && assurance.left.root_id == pair.left.root_id
+                        && assurance.left.binding_revision == pair.left.binding_revision
+                        && assurance.right.root_id == pair.right.root_id
+                        && assurance.right.binding_revision == pair.right.binding_revision
+                }) && [&pair.left, &pair.right].into_iter().all(|reviewed| {
+                    let old = active_storage
+                        .roots
+                        .iter()
+                        .find(|root| root.root_id == reviewed.root_id);
+                    let new = storage
+                        .roots
+                        .iter()
+                        .find(|root| root.root_id == reviewed.root_id);
+                    old.zip(new).is_some_and(|(old, new)| {
+                        old == new
+                            && active_storage
+                                .providers
+                                .iter()
+                                .find(|provider| provider.scope == old.provider_scope)
+                                == storage
+                                    .providers
+                                    .iter()
+                                    .find(|provider| provider.scope == new.provider_scope)
+                    })
+                });
+                if !established {
+                    confirmations.insert(pair);
+                }
             }
             if client.media_scan_only(&target.root_id)? {
                 scan_only_paths.push(target.path.clone());
@@ -334,7 +365,7 @@ impl ConfigurationService {
             BackupLibrariesPreview {
                 draft: request,
                 review_token,
-                confirmation_paths: confirmation_paths.into_iter().collect(),
+                confirmations: confirmations.into_iter().collect(),
                 scan_only_paths,
             },
             candidate,

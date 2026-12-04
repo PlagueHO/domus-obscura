@@ -49,6 +49,16 @@ export function indexStatus(location: Location): string {
   }
 }
 
+const automaticScanLabels: Record<string, string> = {
+  pending: "Pending",
+  queued: "Queued",
+  running: "In progress",
+  waiting: "Waiting",
+  failed: "Failed",
+  interrupted: "Interrupted",
+  complete: "Finished",
+};
+
 function coverageStatus(location: Location): Status {
   switch (location.coverage) {
     case "complete":
@@ -96,6 +106,28 @@ export function LibraryFolderList({ locations }: { locations: Location[] }) {
                   : "Checked against the primary during scans."}
             </p>
             {location.last_error && <p className="warning">{location.last_error}</p>}
+            {location.automatic_scan && (
+              <div className="library-scan-detail">
+                <p>
+                  Automatic scan:{" "}
+                  {location.automatic_scan.state === "complete" &&
+                  location.automatic_scan.last_error
+                    ? "Needs attention"
+                    : (automaticScanLabels[location.automatic_scan.state] ?? "Status unknown")}
+                </p>
+                {location.automatic_scan.last_error ? (
+                  <p className="warning">{location.automatic_scan.last_error}</p>
+                ) : location.automatic_scan.state === "pending" ? (
+                  <p className="muted">Waiting for a worker or scan submission.</p>
+                ) : null}
+                {(["failed", "interrupted"].includes(location.automatic_scan.state) ||
+                  location.automatic_scan.last_error) && (
+                  <p className="muted">
+                    The folder remains active. Request a library scan to retry.
+                  </p>
+                )}
+              </div>
+            )}
           </div>
           <div className="library-folder-status">
             {!location.native_identity && <Badge tone="warning">Setup required</Badge>}

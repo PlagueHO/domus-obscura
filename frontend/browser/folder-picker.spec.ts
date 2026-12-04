@@ -77,7 +77,7 @@ test("folder selection uses the backend, pages safely, and does not approve a li
     }
   });
   await page.goto("/#/settings?section=music_roots");
-  await page.getByRole("button", { name: "Change", exact: true }).click();
+  await page.getByRole("button", { name: "Edit primary folder", exact: true }).click();
   await page.getByRole("button", { name: "Browse…", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Choose a folder" });
   await dialog.getByLabel("Host folder path").fill(root);
@@ -101,6 +101,7 @@ test("folder selection uses the backend, pages safely, and does not approve a li
   await expect(
     page.getByRole("dialog", { name: "Change primary folder" }).getByLabel("Location"),
   ).toHaveValue(album);
+  await expect(page.getByRole("button", { name: "Browse…", exact: true })).toBeFocused();
   expect(inspections).toBe(0);
   expect(closes).toBe(0);
 });
@@ -139,7 +140,7 @@ test("a failed refresh clears selection and closing releases the retained listin
     }
   });
   await page.goto("/#/settings?section=music_roots");
-  await page.getByRole("button", { name: "Change", exact: true }).click();
+  await page.getByRole("button", { name: "Edit primary folder", exact: true }).click();
   await page.getByRole("button", { name: "Browse…", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Choose a folder" });
   await dialog.getByLabel("Host folder path").fill("D:\\Generated");
@@ -152,6 +153,7 @@ test("a failed refresh clears selection and closing releases the retained listin
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole("dialog", { name: "Change primary folder" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Browse…", exact: true })).toBeFocused();
   await expect(page.getByRole("dialog", { name: "System Settings" })).toBeVisible();
   expect(closes).toBe(1);
 });
@@ -195,7 +197,7 @@ for (const [root, separator, drive] of [
       });
     });
     await page.goto("/#/settings?section=music_roots");
-    await page.getByRole("button", { name: "Change", exact: true }).click();
+    await page.getByRole("button", { name: "Edit primary folder", exact: true }).click();
     await page.getByRole("button", { name: "Browse…", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Choose a folder" });
     const path = dialog.getByLabel("Host folder path");

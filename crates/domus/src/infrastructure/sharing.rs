@@ -68,14 +68,17 @@ impl SharingConfiguration {
             ));
         }
         if let Some(account) = account {
-            if !account.credentials_file.is_absolute()
+            if (!account.credentials_file.as_os_str().is_empty()
+                && !account.credentials_file.is_absolute())
                 || !account.acknowledge_plaintext_login
                 || account.server.port() == 0
                 || !super::soulseek::public_peer_ip(*account.server.ip())
             {
                 return Err(Error::InvalidInput("sharing needs an absolute credential-file reference, a public server and explicit plaintext-login acknowledgement".into()));
             }
-            super::local_file::protect_files(store, &[&account.credentials_file])?;
+            if !account.credentials_file.as_os_str().is_empty() {
+                super::local_file::protect_files(store, &[&account.credentials_file])?;
+            }
             super::worker::read_credentials(&store.source(), &account.credentials_file)?;
         }
         Ok(())

@@ -1,233 +1,84 @@
 use super::*;
 use crate::infrastructure::server::configuration::SaveSoulseekAccount;
+use crate::infrastructure::worker::{read_credentials, resolve_credentials};
 
-fn account_request(source: &ConfigurationService) -> SaveSoulseekAccount {
-    SaveSoulseekAccount {
-        expected_revision: source.active_revision().into(),
+fn account_request(source: &ConfigurationService) -> TestResult<SaveSoulseekAccount> {
+    Ok(SaveSoulseekAccount {
+        expected_revision: source.soulseek_account_status()?.revision,
+        request_token: format!("{:032x}", rand::random::<u128>()),
         username: format!("fixture-{:016x}", rand::random::<u64>()),
-        password: format!("{:032x}", rand::random::<u128>()),
-    }
+        password: Some(format!("{:032x}", rand::random::<u128>())),
+    })
 }
 
-fn save(source: &ConfigurationService) -> TestResult<i64> {
-    Ok(source.save_soulseek_account(account_request(source))?.id)
+fn duplicate(request: &SaveSoulseekAccount) -> SaveSoulseekAccount {
+    SaveSoulseekAccount {
+        expected_revision: request.expected_revision.clone(),
+        request_token: request.request_token.clone(),
+        username: request.username.clone(),
+        password: request.password.clone(),
+    }
 }
 
 #[test]
-fn backend_configuration_soulseek_account_is_private_versioned_and_offline() -> TestResult {
-    let fixture = Fixture::new(false)?;
-    let original: Value = serde_json::from_slice(&std::fs::read(&fixture.path)?)?;
-    let original_services = serde_json::to_value(&fixture.source.active.services)?;
-    let request = account_request(&fixture.source);
-    let (username, password) = (request.username.clone(), request.password.clone());
-    let id = fixture.source.save_soulseek_account(request)?.id;
-    assert_eq!(
-        serde_json::from_slice::<Value>(&std::fs::read(&fixture.path)?)?,
-        original
-    );
-    let store = fixture.source.open_store(StoreOpenMode::ReadCurrent)?;
-    let response = serde_json::to_string(&store.soulseek_account_change(id)?)?;
-    assert!(!response.contains(&username));
-    assert!(!response.contains(&password));
-    assert_eq!(store.soulseek_account_change(id)?.state, "approved");
-    drop(store);
-    let source = fixture.source.activate_stopped_soulseek_account(id)?;
-    let store = source.open_store(StoreOpenMode::ReadCurrent)?;
-    assert_eq!(store.soulseek_account_change(id)?.state, "active");
-    let account = source.active.soulseek_account.as_ref().ok_or("account")?;
-    let credentials = crate::infrastructure::worker::read_credentials(
-        &store.source(),
-        &account.credentials_file,
-    )?;
-    assert_eq!(credentials.username, username);
-    assert_eq!(credentials.password, password);
-    let file = account.credentials_file.clone();
-    let old_bytes = std::fs::read(&file)?;
-    let saved: Value = serde_json::from_slice(&std::fs::read(&fixture.path)?)?;
-    for (key, value) in original.as_object().ok_or("object")? {
-        assert_eq!(saved[key], *value, "unrelated host setting {key} changed");
-    }
-    assert!(source.active.local_acquisition.is_none());
-    assert!(source.active.production_worker.is_none());
-    assert_eq!(
-        serde_json::to_value(&source.active.services)?,
-        original_services
-    );
-    assert!(source.require_configured_soulseek_account(&store).is_ok());
-    drop(store);
-    let next = save(&source)?;
-    let source = source.activate_stopped_soulseek_account(next)?;
-    assert_ne!(next, id);
-    assert_eq!(std::fs::read(&file)?, old_bytes);
-    assert!(source.validate_saved()?.errors.is_empty());
-    let database = source.active.database.clone();
-    drop(source);
-    let database_bytes = std::fs::read(database)?;
-    for secret in [username.as_bytes(), password.as_bytes()] {
-        assert!(
-            !database_bytes
-                .windows(secret.len())
-                .any(|window| window == secret)
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn backend_configuration_soulseek_account_rejects_invalid_stale_and_read_only_input() -> TestResult
-{
-    let fixture = Fixture::new(false)?;
-    let request = account_request(&fixture.source);
-    for (username, password, revision) in [
-        (
-            "invalid\nuser".to_owned(),
-            request.password.clone(),
-            request.expected_revision.clone(),
-        ),
-        (
-            request.username.clone(),
-            format!("{}\n", request.password),
-            request.expected_revision.clone(),
-        ),
-        (
-            request.username.clone(),
-            "é".repeat(65),
-            request.expected_revision.clone(),
-        ),
-        (
-            request.username.clone(),
-            request.password.clone(),
-            "0".repeat(64),
-        ),
-    ] {
-        assert!(
-            fixture
-                .source
-                .save_soulseek_account(SaveSoulseekAccount {
-                    username,
-                    password,
-                    expected_revision: revision,
-                })
-                .is_err()
-        );
-    }
-    assert!(
-        fixture
-            .source
-            .open_store(StoreOpenMode::ReadCurrent)?
-            .pending_soulseek_account_change()?
-            .is_none()
-    );
-    assert!(save(&Fixture::new(true)?.source).is_err());
-    let mut document: Value = serde_json::from_slice(&std::fs::read(&fixture.path)?)?;
-    document["system_settings_read_only"] = true.into();
-    std::fs::write(&fixture.path, serde_json::to_vec(&document)?)?;
-    assert!(save(&fixture.source).is_err());
-    Ok(())
-}
-
-#[test]
-fn backend_configuration_soulseek_account_replacement_collision_and_pending_changes_fail_safely()
+fn backend_configuration_soulseek_account_saves_immediately_without_host_changes_or_secrets_in_sqlite()
 -> TestResult {
     let fixture = Fixture::new(false)?;
-    let id = save(&fixture.source)?;
-    assert!(save(&fixture.source).is_err());
-    let primary = crate::infrastructure::permissions::private_test_directory()?;
-    let preview = fixture
-        .source
-        .inspect_primary_library(primary.path().to_str().ok_or("path")?, false)?;
-    assert!(
-        fixture
-            .source
-            .approve_primary_library(SelectPrimaryLibrary {
-                path: preview.path,
-                expected_revision: preview.expected_revision,
-                previous_location_id: preview.previous_location_id,
-                review_token: preview.review_token,
-                confirm_separation: true,
-                backup: None,
-            })
-            .is_err()
-    );
-    let path = fixture
-        .directory
-        .path()
-        .join(format!(".domus-soulseek-{id}.credentials.json"));
-    let moved = fixture.directory.path().join("retained-account.json");
-    std::fs::rename(&path, &moved)?;
-    std::fs::write(&path, std::fs::read(&moved)?)?;
     let original = std::fs::read(&fixture.path)?;
-    let source = fixture.source.activate_stopped_soulseek_account(id)?;
+    let request = account_request(&fixture.source)?;
+    let (username, password) = (
+        request.username.clone(),
+        request.password.clone().ok_or("password")?,
+    );
+    let status = fixture.source.save_soulseek_account(request)?;
+    assert!(status.configured && status.available);
+    assert_eq!(status.username.as_deref(), Some(username.as_str()));
+    assert!(!serde_json::to_string(&status)?.contains(&password));
     assert_eq!(std::fs::read(&fixture.path)?, original);
+    let store = fixture.source.open_store(StoreOpenMode::ReadCurrent)?;
+    let credentials = read_credentials(&store.source(), Path::new(""))?;
     assert_eq!(
-        source
-            .open_store(StoreOpenMode::ReadCurrent)?
-            .soulseek_account_change(id)?
-            .state,
-        "failed"
+        (&credentials.username, &credentials.password),
+        (&username, &password)
     );
-    let collision = fixture
-        .directory
-        .path()
-        .join(format!(".domus-soulseek-{}.credentials.json", id + 1));
-    std::fs::write(&collision, "keep existing evidence")?;
-    assert!(save(&source).is_err());
-    assert_eq!(
-        std::fs::read_to_string(&collision)?,
-        "keep existing evidence"
-    );
-    assert!(
-        source
-            .open_store(StoreOpenMode::ReadCurrent)?
-            .pending_soulseek_account_change()?
-            .is_none()
-    );
+    assert!(fixture.source.active.local_acquisition.is_none());
+    assert!(fixture.source.active.production_worker.is_none());
+    drop(store);
+    let bytes = std::fs::read(&fixture.source.active.database)?;
+    for secret in [username.as_bytes(), password.as_bytes()] {
+        assert!(!bytes.windows(secret.len()).any(|window| window == secret));
+    }
     Ok(())
 }
 
 #[test]
-fn backend_configuration_soulseek_account_cancel_and_recovery_require_exact_activation()
+fn backend_configuration_soulseek_account_new_clients_read_current_settings_and_old_clients_stay_pinned()
 -> TestResult {
     let fixture = Fixture::new(false)?;
-    let id = save(&fixture.source)?;
-    let mut store = fixture.source.open_store(StoreOpenMode::Existing)?;
-    assert!(
-        store
-            .begin_soulseek_account(id + 1, &"1".repeat(64))
-            .is_err()
+    fixture
+        .source
+        .save_soulseek_account(account_request(&fixture.source)?)?;
+    let source = fixture
+        .source
+        .open_store(StoreOpenMode::ReadCurrent)?
+        .source();
+    let (old_path, old) = resolve_credentials(&source, Path::new(""))?;
+    let old_bytes = std::fs::read(&old_path)?;
+    let mut request = account_request(&fixture.source)?;
+    request.password = None;
+    let username = request.username.clone();
+    fixture.source.save_soulseek_account(request)?;
+    let (new_path, new) = resolve_credentials(&source, Path::new(""))?;
+    assert_ne!(new_path, old_path);
+    assert_eq!(new.username, username);
+    assert_eq!(new.password, old.password);
+    let pinned = read_credentials(&source, &old_path)?;
+    assert_eq!(
+        (&pinned.username, &pinned.password),
+        (&old.username, &old.password)
     );
-    assert_eq!(store.pending_soulseek_account_change()?, Some(id));
-    assert_eq!(store.cancel_soulseek_account(id)?.state, "failed");
-    assert!(store.cancel_soulseek_account(id).is_err());
-    let preparing = store.reserve_soulseek_account(fixture.source.active_revision())?;
-    assert_eq!(store.cancel_soulseek_account(preparing)?.state, "failed");
-    drop(store);
-    let id = save(&fixture.source)?;
-    let mut store = fixture.source.open_store(StoreOpenMode::Existing)?;
-    store.begin_soulseek_account(id, &"1".repeat(64))?;
-    assert!(store.cancel_soulseek_account(id).is_err());
-    assert!(
-        store
-            .complete_soulseek_account(id, &"2".repeat(64))
-            .is_err()
-    );
-    assert_eq!(store.soulseek_account_change(id)?.state, "activating");
-    Ok(())
-}
+    assert_eq!(std::fs::read(&old_path)?, old_bytes);
 
-#[test]
-fn backend_configuration_soulseek_account_resolves_only_omitted_operator_references() -> TestResult
-{
-    let fixture = Fixture::new(false)?;
-    let id = save(&fixture.source)?;
-    let source = fixture.source.activate_stopped_soulseek_account(id)?;
-    let selected = source
-        .active
-        .soulseek_account
-        .as_ref()
-        .ok_or("account")?
-        .credentials_file
-        .clone();
     let mut document: Value = serde_json::from_slice(&std::fs::read(&fixture.path)?)?;
     document["local_acquisition"] = json!({
         "staging_root":"staging", "server":"208.76.170.51:2242",
@@ -235,19 +86,17 @@ fn backend_configuration_soulseek_account_resolves_only_omitted_operator_referen
     });
     std::fs::write(&fixture.path, serde_json::to_vec(&document)?)?;
     let loaded = ConfigurationService::open(&fixture.path)?;
-    assert_eq!(
+    assert!(
         loaded
             .active
             .local_acquisition
             .as_ref()
             .ok_or("acquisition")?
-            .credentials_file,
-        selected
+            .credentials_file
+            .as_os_str()
+            .is_empty()
     );
-    assert!(save(&loaded).is_err());
-    document["local_acquisition"]["credentials_file"] = "".into();
-    std::fs::write(&fixture.path, serde_json::to_vec(&document)?)?;
-    assert!(ConfigurationService::open(&fixture.path).is_err());
+    loaded.save_soulseek_account(account_request(&loaded)?)?;
     document["local_acquisition"]["credentials_file"] = "operator-account.json".into();
     std::fs::write(&fixture.path, serde_json::to_vec(&document)?)?;
     let loaded = ConfigurationService::open(&fixture.path)?;
@@ -260,92 +109,242 @@ fn backend_configuration_soulseek_account_resolves_only_omitted_operator_referen
             .credentials_file,
         fixture.directory.path().join("operator-account.json")
     );
+    std::fs::copy(
+        &old_path,
+        fixture.directory.path().join("operator-account.json"),
+    )?;
+    let explicit = read_credentials(
+        &source,
+        &fixture.directory.path().join("operator-account.json"),
+    )?;
+    assert_ne!(explicit.username, username);
     Ok(())
 }
 
 #[test]
-fn backend_configuration_soulseek_account_recovers_only_the_published_candidate() -> TestResult {
-    let fixture = Fixture::new(false)?;
-    let id = save(&fixture.source)?;
-    let prepared = fixture.source.prepare_soulseek_account(id)?;
-    let path = fixture.path.clone();
-    drop(fixture.source);
-    let candidate = prepared.validate()?;
-    prepared.publish(&candidate)?;
-    assert_eq!(
-        candidate
-            .open_store(StoreOpenMode::ReadCurrent)?
-            .soulseek_account_change(id)?
-            .state,
-        "activating"
-    );
-    drop(candidate);
-    let published = std::fs::read(&path)?;
-    let mut altered: Value = serde_json::from_slice(&published)?;
-    altered["origin"] = "https://localhost:9443".into();
-    altered["listen"] = "127.0.0.1:9443".into();
-    std::fs::write(&path, serde_json::to_vec(&altered)?)?;
-    let source = ConfigurationService::open(&path)?;
-    let store = source.open_store(StoreOpenMode::ReadCurrent)?;
-    assert!(source.activate_configured_soulseek_account(&store).is_err());
-    assert_eq!(store.soulseek_account_change(id)?.state, "activating");
-    drop(store);
-    drop(source);
-    std::fs::write(&path, published)?;
-    let source = ConfigurationService::open(&path)?;
-    let store = source.open_store(StoreOpenMode::Existing)?;
-    source.activate_configured_soulseek_account(&store)?;
-    assert_eq!(store.soulseek_account_change(id)?.state, "active");
-    drop(store);
-    // Passive status must not read a credential file or test a connection.
-    let selected = source.active.soulseek_account.as_ref().ok_or("account")?;
-    std::fs::remove_file(&selected.credentials_file)?;
-    assert!(source.soulseek_account_status()?.configured);
-    Ok(())
-}
-
-#[test]
-fn backend_configuration_soulseek_account_bounds_interrupted_history() -> TestResult {
-    let fixture = Fixture::new(false)?;
-    let mut store = fixture.source.open_store(StoreOpenMode::Existing)?;
-    for _ in 0..100 {
-        let id = store.reserve_soulseek_account(fixture.source.active_revision())?;
-        store.cancel_soulseek_account(id)?;
-    }
-    assert!(
-        store
-            .reserve_soulseek_account(fixture.source.active_revision())
-            .is_err()
-    );
-    assert!(store.pending_soulseek_account_change()?.is_none());
-    Ok(())
-}
-
-#[test]
-fn backend_configuration_soulseek_account_stale_host_never_restarts_a_different_configuration()
+fn backend_configuration_soulseek_account_retries_are_idempotent_and_stale_edits_do_not_overwrite()
 -> TestResult {
     let fixture = Fixture::new(false)?;
-    let id = save(&fixture.source)?;
-    let mut changed: Value = serde_json::from_slice(&std::fs::read(&fixture.path)?)?;
-    changed["origin"] = "https://localhost:9443".into();
-    changed["listen"] = "127.0.0.1:9443".into();
-    let bytes = serde_json::to_vec(&changed)?;
-    std::fs::write(&fixture.path, &bytes)?;
+    let stale = account_request(&fixture.source)?;
+    let request = account_request(&fixture.source)?;
+    let first = fixture.source.save_soulseek_account(duplicate(&request))?;
+    let replay = fixture.source.save_soulseek_account(duplicate(&request))?;
+    assert_eq!(first.revision, replay.revision);
+    assert_eq!(first.request_token, replay.request_token);
+    assert!(fixture.source.save_soulseek_account(stale).is_err());
+    let mut changed = duplicate(&request);
+    changed.password = Some("different-generated-password".into());
+    assert!(fixture.source.save_soulseek_account(changed).is_err());
+    let mut changed = duplicate(&request);
+    changed.password = None;
+    assert!(fixture.source.save_soulseek_account(changed).is_err());
+    fixture
+        .source
+        .save_soulseek_account(account_request(&fixture.source)?)?;
+    assert_ne!(
+        fixture.source.save_soulseek_account(request)?.request_token,
+        first.request_token
+    );
+    Ok(())
+}
+
+#[test]
+fn backend_configuration_soulseek_account_saves_during_work_without_changing_jobs_or_blocking_library_approval()
+-> TestResult {
+    let fixture = Fixture::new(false)?;
+    let job = fixture
+        .source
+        .open_store(StoreOpenMode::Existing)?
+        .enqueue(1)?;
+    fixture
+        .source
+        .save_soulseek_account(account_request(&fixture.source)?)?;
+    fixture
+        .source
+        .save_soulseek_account(account_request(&fixture.source)?)?;
+    assert_eq!(
+        fixture
+            .source
+            .open_store(StoreOpenMode::ReadCurrent)?
+            .job_state(job)?
+            .as_deref(),
+        Some("queued")
+    );
+    let fixture = Fixture::new(false)?;
+    fixture
+        .source
+        .save_soulseek_account(account_request(&fixture.source)?)?;
+    let primary = crate::infrastructure::permissions::private_test_directory()?;
+    let preview = fixture
+        .source
+        .inspect_primary_library(primary.path().to_str().ok_or("path")?, false)?;
+    fixture
+        .source
+        .approve_primary_library(SelectPrimaryLibrary {
+            path: preview.path,
+            expected_revision: preview.expected_revision,
+            previous_location_id: preview.previous_location_id,
+            review_token: preview.review_token,
+            confirm_separation: true,
+            backup: None,
+        })?;
+    Ok(())
+}
+
+#[test]
+fn backend_configuration_soulseek_account_rejects_invalid_input_and_read_only_or_changed_host()
+-> TestResult {
+    let fixture = Fixture::new(false)?;
+    for (username, password) in [
+        ("bad\nusername".into(), Some("fixture".into())),
+        ("fixture".into(), Some("bad\npassword".into())),
+        ("fixture".into(), Some("é".repeat(65))),
+        ("fixture".into(), None),
+    ] {
+        let mut request = account_request(&fixture.source)?;
+        request.username = username;
+        request.password = password;
+        assert!(fixture.source.save_soulseek_account(request).is_err());
+    }
+    let mut invalid = account_request(&fixture.source)?;
+    invalid.request_token = "invalid".into();
+    assert!(fixture.source.save_soulseek_account(invalid).is_err());
+    assert!(
+        Fixture::new(true)?
+            .source
+            .save_soulseek_account(account_request(&fixture.source)?)
+            .is_err()
+    );
+    let request = account_request(&fixture.source)?;
+    let mut document: Value = serde_json::from_slice(&std::fs::read(&fixture.path)?)?;
+    document["system_settings_read_only"] = true.into();
+    std::fs::write(&fixture.path, serde_json::to_vec(&document)?)?;
+    assert!(fixture.source.save_soulseek_account(request).is_err());
+    Ok(())
+}
+
+#[test]
+fn backend_configuration_soulseek_account_interrupted_save_and_collision_keep_the_previous_account()
+-> TestResult {
+    let fixture = Fixture::new(false)?;
+    let before = fixture
+        .source
+        .save_soulseek_account(account_request(&fixture.source)?)?;
+    let mut store = fixture.source.open_store(StoreOpenMode::Existing)?;
+    let _writer = store.source().state_lock("soulseek-account-settings")?;
+    let interrupted =
+        store.reserve_soulseek_account_settings(&before.revision, &"1".repeat(32), true)?;
+    drop(_writer);
+    let collision = fixture.directory.path().join(format!(
+        ".domus-soulseek-{}.credentials.json",
+        interrupted + 1
+    ));
+    std::fs::write(&collision, "keep existing evidence")?;
     assert!(
         fixture
             .source
-            .activate_stopped_soulseek_account(id)
+            .save_soulseek_account(account_request(&fixture.source)?)
             .is_err()
     );
-    assert_eq!(std::fs::read(&fixture.path)?, bytes);
-    let source = ConfigurationService::open(&fixture.path)?;
     assert_eq!(
-        source
-            .open_store(StoreOpenMode::ReadCurrent)?
-            .soulseek_account_change(id)?
-            .state,
-        "failed"
+        fixture.source.soulseek_account_status()?.revision,
+        before.revision
     );
-    assert!(source.active.soulseek_account.is_none());
+    assert_eq!(
+        std::fs::read_to_string(&collision)?,
+        "keep existing evidence"
+    );
+    fixture
+        .source
+        .save_soulseek_account(account_request(&fixture.source)?)?;
+    assert_ne!(
+        fixture.source.soulseek_account_status()?.revision,
+        before.revision
+    );
+    Ok(())
+}
+
+#[test]
+fn backend_configuration_soulseek_account_replaced_private_file_fails_status_and_pinned_reads()
+-> TestResult {
+    let fixture = Fixture::new(false)?;
+    fixture
+        .source
+        .save_soulseek_account(account_request(&fixture.source)?)?;
+    let source = fixture
+        .source
+        .open_store(StoreOpenMode::ReadCurrent)?
+        .source();
+    let (path, _) = resolve_credentials(&source, Path::new(""))?;
+    let moved = fixture.directory.path().join("retained-account.json");
+    std::fs::rename(&path, &moved)?;
+    assert!(fixture.source.soulseek_account_status().is_err());
+    std::fs::write(&path, std::fs::read(&moved)?)?;
+    assert!(fixture.source.soulseek_account_status().is_err());
+    assert!(read_credentials(&source, &path).is_err());
+    Ok(())
+}
+
+#[test]
+fn backend_configuration_soulseek_account_legacy_recovery_requires_the_exact_published_revision()
+-> TestResult {
+    let fixture = Fixture::new(false)?;
+    fixture
+        .source
+        .save_soulseek_account(account_request(&fixture.source)?)?;
+    let mut store = fixture.source.open_store(StoreOpenMode::Existing)?;
+    let account = store.saved_soulseek_account()?.ok_or("account")?;
+    let mut document: Value = serde_json::from_slice(&std::fs::read(&fixture.path)?)?;
+    document["soulseek_account"] = json!({"change_id":account.id,"credentials_file":fixture.directory.path().join(account.file_name())});
+    let published = serde_json::to_vec(&document)?;
+    std::fs::write(&fixture.path, &published)?;
+    let candidate = ConfigurationService::open(&fixture.path)?;
+    store.begin_soulseek_account(account.id, candidate.active_revision())?;
+    assert!(fixture.source.soulseek_account_status().is_err());
+    document["origin"] = "https://localhost:9443".into();
+    document["listen"] = "127.0.0.1:9443".into();
+    std::fs::write(&fixture.path, serde_json::to_vec(&document)?)?;
+    assert!(
+        ConfigurationService::open(&fixture.path)?
+            .activate_configured_soulseek_account(&store)
+            .is_err()
+    );
+    std::fs::write(&fixture.path, published)?;
+    candidate.activate_configured_soulseek_account(&store)?;
+    candidate.require_configured_soulseek_account(&store)?;
+    assert!(candidate.soulseek_account_status()?.configured);
+    Ok(())
+}
+
+#[test]
+fn backend_configuration_soulseek_account_excludes_competing_writers_and_bounds_interrupted_history()
+-> TestResult {
+    let fixture = Fixture::new(false)?;
+    let mut store = fixture.source.open_store(StoreOpenMode::Existing)?;
+    let _writer = store.source().state_lock("soulseek-account-settings")?;
+    assert!(
+        fixture
+            .source
+            .save_soulseek_account(account_request(&fixture.source)?)
+            .is_err()
+    );
+    for index in 0..100u128 {
+        let id = store.reserve_soulseek_account_settings(
+            fixture.source.active_revision(),
+            &format!("{index:032x}"),
+            true,
+        )?;
+        store.fail_preparing_soulseek_account(id)?;
+    }
+    assert!(
+        store
+            .reserve_soulseek_account_settings(
+                fixture.source.active_revision(),
+                &"f".repeat(32),
+                true
+            )
+            .is_err()
+    );
+    assert!(store.saved_soulseek_account()?.is_none());
     Ok(())
 }

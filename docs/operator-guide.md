@@ -2,34 +2,38 @@
 
 ## Soulseek account setup
 
-On a native supervised host, open **System settings > Acquisition** and find the
-**Soulseek account** card. Enter the
-username and password, then select **Save account**. The password is write-only
-and clears from the form after submission. The app saves a new private file in
-application storage. SQLite retains only non-secret approval and activation data.
-Neither the account name nor password is returned by the account status API.
+Open **System settings > Acquisition** and find **Soulseek account**.
+Enter the username and password, then select **Save account**. Save stores the
+account immediately, without restarting components or waiting for jobs and scans.
+Both inputs remain visible. The saved username remains in its input, and a fixed
+placeholder mask represents the saved password. Leave Password untouched to keep
+it, including for username-only edits. Enter a replacement to change it.
 
-Select **Restart and apply account** to apply that exact saved account. The
-supervisor stops the worker and API, validates the saved change, updates only
-the account reference, then restarts both. Saving and applying do not sign in,
-test the connection, enable downloads, or share files. **Check account status**
-appears when the result is unknown or a saved change is pending. Cancel a saved or incomplete account change
-before activation if needed. Do not delete or edit retained credential files.
+The app writes a new immutable private credential file. SQLite retains only
+non-secret version and request metadata. Status returns the saved username,
+never the password or its length. Save does not sign in, test credentials, enable
+downloads, or share files. Do not delete or edit retained credential files.
 
-The account form is unavailable when host settings are read-only, the saved
-configuration is stale, or Soulseek acquisition, an account-backed sharing
-service, sharing access or a listener is configured. Installed services and
-Docker still use their separate operator procedure.
+New clients read current saved settings when constructed. Existing clients keep
+their exact credential file for current work and reconnects, including an existing
+shared account. A fresh client construction is the reread boundary, not a settings
+restart command. Explicit operator credential references remain unchanged.
+Read-only policy and stale configuration still block Save. A stale account edit
+must be refreshed before saving. A lost response is checked internally against
+its request ID. If it cannot be confirmed, the same Save action retries that exact
+request without replacing another administrator's edit.
 
 Soulseek login uses plaintext TCP, as described by the
 [community protocol reference](https://nicotine-plus.org/doc/SLSKPROTOCOL.html).
 Connection setup and consent to plaintext login require separate operator actions.
 An operator can enable acquisition or sharing with an omitted `credentials_file`
-to use the selected account. Explicit credential-file references remain unchanged.
-The selected reference is stored in `soulseek_account`; new private versions use
+to use application-managed settings. New private versions use
 `.domus-soulseek-<change-id>.credentials.json` next to the host configuration.
-At most 100 account changes are retained. An explicit empty credential-file
-reference is invalid; omit the field to select the saved account.
+At most 100 account versions and interrupted-save records are retained.
+An explicit empty host credential-file reference is invalid; omit the field
+to select the saved account. Legacy `soulseek_account` references remain
+recoverable only against their exact published approval. An old approved,
+unapplied account becomes saved settings after the metadata upgrade.
 
 ## Scope and evidence
 

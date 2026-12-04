@@ -67,10 +67,16 @@ local locations retain scan and write support.
 
 Let the administrator save a Soulseek username and password from System settings.
 Keep each credential version in a new private application file, outside SQLite
-and Git. Save non-secret approval metadata before file creation. Apply only the
-exact saved account through a separate coordinated API and worker restart.
+and Git. Save non-secret intent before file creation. Save immediately selects
+the new account settings without editing host JSON or restarting components.
+Allow Save while jobs, scans, or recovery work remain unfinished.
+Show the selected username and a fixed password mask. Never return the password
+or use the mask as a replacement. Keep both inputs visible after Save.
+An untouched password retains its saved value, including for username-only edits.
 Do not sign in, test a connection, enable acquisition, or enable sharing.
-Reject account changes while a Soulseek service or listener is configured.
+Each new client reads the current saved settings. An existing client keeps its
+immutable credential reference for its connection, reconnects and in-flight work.
+Explicit operator credential-file references remain unchanged.
 Other host JSON fields stay operator-managed. Connection setup and consent to
 plaintext Soulseek login remain separate operator actions.
 

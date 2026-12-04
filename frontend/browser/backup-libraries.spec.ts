@@ -3,6 +3,7 @@ import type { BackupLibrariesDraft as Draft } from "../src/generated/BackupLibra
 import type { SaveBackupLibraries } from "../src/generated/SaveBackupLibraries";
 import type { LibraryChangeScan } from "../src/generated/LibraryChangeScan";
 import type { Location } from "../src/generated/Location";
+import type { RelationshipConfirmation } from "../src/generated/RelationshipConfirmation";
 
 async function fixture(page: Page) {
   const reset = await page.request.post("/__fixture/reset", {
@@ -13,6 +14,10 @@ async function fixture(page: Page) {
   const original: Location[] = await (
     await page.request.get("/api/locations?after=0&limit=100")
   ).json();
+  for (const location of original) {
+    location.display_path =
+      location.kind === "main" ? "D:\\Generated-primary" : `E:\\Generated-backup-${location.id}`;
+  }
   const state = {
     saves: [] as SaveBackupLibraries[],
     inspections: [] as Draft[],
@@ -24,7 +29,7 @@ async function fixture(page: Page) {
     failStatus: false,
     loseResponse: false,
     rejectRemoval: false,
-    separation: [] as string[],
+    separation: [] as RelationshipConfirmation[],
     scans: [] as LibraryChangeScan[],
     locationScan: undefined as LibraryChangeScan | undefined,
     coverage: "unknown",
@@ -74,7 +79,9 @@ async function fixture(page: Page) {
                 ? [
                     {
                       ...backup,
-                      automatic_scan: state.locationScan,
+                      automatic_scan:
+                        state.locationScan ??
+                        state.scans.find((scan) => scan.location_id === backup.id),
                       coverage: state.coverage,
                       last_error: state.locationError,
                     },
@@ -90,7 +97,8 @@ async function fixture(page: Page) {
               ...original,
               {
                 ...backup,
-                automatic_scan: state.locationScan,
+                automatic_scan:
+                  state.locationScan ?? state.scans.find((scan) => scan.location_id === backup.id),
                 coverage: state.coverage,
                 last_error: state.locationError,
               },
@@ -136,7 +144,7 @@ async function fixture(page: Page) {
           json: {
             draft,
             review_token: "review",
-            confirmation_paths: state.separation,
+            confirmations: state.separation,
             scan_only_paths: draft.additions.filter((path) => path.startsWith("\\\\")),
           },
         });
@@ -169,8 +177,12 @@ test("the first primary and backup can be selected before the first Save", async
   const state = await fixture(page);
   await page.route("**/api/locations?*", (route) => route.fulfill({ json: [] }));
   await page.goto("/#/settings?section=music_roots");
+  await expect(page.getByText("Save waits for unfinished work", { exact: false })).toHaveCount(0);
+  await expect(
+    page.getByText("Primary library and Soulseek account changes restart", { exact: false }),
+  ).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Add backup", exact: true })).toBeDisabled();
-  await page.getByRole("button", { name: "Change", exact: true }).click();
+  await page.getByRole("button", { name: "Edit primary folder", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Change primary folder" });
   await dialog.getByLabel("Location").fill("D:\\First-primary");
   await dialog.getByRole("button", { name: "Update", exact: true }).click();
@@ -189,12 +201,19 @@ test("the first primary and backup can be selected before the first Save", async
 test("primary and backup changes share one validated draft and one Save", async ({ page }) => {
   const state = await fixture(page);
   await page.goto("/#/settings?section=music_roots");
-  await page.getByRole("button", { name: "Change", exact: true }).click();
+  await page.getByRole("button", { name: "Edit primary folder", exact: true }).click();
   const primaryDialog = page.getByRole("dialog", { name: "Change primary folder" });
   await primaryDialog.getByLabel("Location").fill("D:\\New-primary");
   await primaryDialog.getByRole("button", { name: "Update", exact: true }).click();
   await expect(primaryDialog).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Change", exact: true })).toBeFocused();
+  const footer = page.getByRole("group", { name: "Settings save actions" });
+  await expect(footer.getByText("Save waits for unfinished work", { exact: false })).toBeVisible();
+  await expect(
+    footer.getByRole("button", { name: "Save", exact: true }),
+  ).toHaveAccessibleDescription(/restarts the API and worker together/);
+  await expect(
+    page.getByRole("button", { name: "Edit primary folder", exact: true }),
+  ).toBeFocused();
   for (const path of ["D:\\Generated-backup", "\\\\generated-host\\Music"]) {
     const dialog = await add(page, path);
     await expect(dialog).toHaveCount(0);
@@ -202,9 +221,14 @@ test("primary and backup changes share one validated draft and one Save", async 
   expect(state.saves).toHaveLength(0);
   const backups = page.getByRole("region", { name: "Backup libraries", exact: true });
   await backups.getByRole("button", { name: "Remove D:\\Existing-backup", exact: true }).click();
-  await expect(backups.getByText("Pending removal")).toBeVisible();
-  await backups.getByRole("button", { name: "Undo removal of D:\\Existing-backup" }).click();
-  await expect(backups.getByText("Pending removal")).toHaveCount(0);
+  await expect(backups.getByTitle("Pending removal", { exact: true })).toBeVisible();
+  const undo = backups.getByRole("button", { name: "Undo removal of D:\\Existing-backup" });
+  const removalBox = (await backups.getByTitle("Pending removal", { exact: true }).boundingBox())!;
+  const undoBox = (await undo.boundingBox())!;
+  expect(undoBox.x).toBeGreaterThanOrEqual(removalBox.x + removalBox.width);
+  await expect(undo).toBeInViewport({ ratio: 1 });
+  await undo.click();
+  await expect(backups.getByTitle("Pending removal", { exact: true })).toHaveCount(0);
   await backups.getByRole("button", { name: "Remove D:\\Existing-backup", exact: true }).click();
   const save = page.getByRole("button", { name: "Save", exact: true });
   await expect(save).toBeEnabled();
@@ -216,11 +240,12 @@ test("primary and backup changes share one validated draft and one Save", async 
   expect(state.saved?.backup_ids).not.toContain(9001);
   expect(state.inspections.every((draft) => draft.primary_path === "D:\\New-primary")).toBe(true);
   await expect(save).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Cancel changes", exact: true })).toBeDisabled();
   await expect(page.getByRole("button", { name: /Restart and apply/ })).toHaveCount(0);
   await page.reload();
   await expect(page.getByText("D:\\New-primary", { exact: true })).toBeVisible();
   await expect(backups.getByText("D:\\Generated-backup", { exact: true })).toBeVisible();
-  await expect(backups.getByText("Pending removal")).toBeVisible();
+  await expect(backups.getByTitle("Pending removal", { exact: true })).toBeVisible();
   await expect(save).toBeDisabled();
   await page.clock.install();
   await page.clock.fastForward(130_000);
@@ -234,14 +259,17 @@ test("primary and backup changes share one validated draft and one Save", async 
   state.pending = false;
   await page.clock.runFor(2500);
   await expect(page.getByText("Activation not confirmed", { exact: true }).first()).toBeVisible();
-  await expect(page.getByRole("button", { name: "Change", exact: true })).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Edit primary folder", exact: true }),
+  ).toBeDisabled();
   state.runtimeReady = true;
   state.scans = [{ location_id: 9002, state: "failed", last_error: "The folder is offline." }];
   await page.clock.runFor(3000);
   await expect(page.getByText("Library folders updated", { exact: true })).toBeVisible();
-  await expect(backups.getByText("The folder is offline.", { exact: true })).toBeVisible();
-  await expect(backups.getByText("Active · Automatic scan failed", { exact: true })).toBeVisible();
-  await expect(backups.getByRole("link", { name: "Retry from Library scans" })).toBeVisible();
+  await expect(backups.getByTitle("Scan needs attention", { exact: true })).toBeVisible();
+  await expect(backups.getByText("The folder is offline.", { exact: true })).toHaveCount(0);
+  await expect(footer.getByText("Save waits for unfinished work", { exact: false })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "View Library scans" })).toBeVisible();
 });
 
 test("reopening Settings after an unrelated configuration change keeps folders editable", async ({
@@ -257,11 +285,13 @@ test("reopening Settings after an unrelated configuration change keeps folders e
     additions: ["D:\\Previously-added-backup"],
   };
   await page.goto("/#/settings?section=music_roots");
-  await expect(page.getByRole("button", { name: "Change", exact: true })).toBeEnabled();
+  await expect(
+    page.getByRole("button", { name: "Edit primary folder", exact: true }),
+  ).toBeEnabled();
   await expect(page.getByRole("button", { name: "Add backup", exact: true })).toBeEnabled();
   await expect(page.getByText("Activation not confirmed", { exact: true })).toHaveCount(0);
-  await expect(page.getByText("Saved, not yet active", { exact: true })).toHaveCount(0);
-  await expect(page.getByText("Pending removal", { exact: true })).toHaveCount(0);
+  await expect(page.getByTitle("Saved, not yet active", { exact: true })).toHaveCount(0);
+  await expect(page.getByTitle("Pending removal", { exact: true })).toHaveCount(0);
   await expect(page.getByText("Library folders updated", { exact: true })).toHaveCount(0);
   await expect(await add(page, "D:\\Next-backup")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
@@ -291,7 +321,7 @@ test("invalid dialog paths stay open and failed removals do not change the draft
   state.rejectRemoval = true;
   await page.getByRole("button", { name: "Remove D:\\Existing-backup", exact: true }).click();
   await expect(page.getByText("The folder selection changed. Try again.")).toBeVisible();
-  await expect(page.getByText("Pending removal")).toHaveCount(0);
+  await expect(page.getByTitle("Pending removal", { exact: true })).toHaveCount(0);
   expect(state.saves).toHaveLength(0);
 });
 
@@ -304,7 +334,7 @@ test("reverting the primary and removing unsaved backups returns to the saved se
   const initialPath = await primary.locator(".library-folder-path").first().innerText();
   await expect(await add(page, "D:\\New-backup")).toHaveCount(0);
   for (const path of ["D:\\Other-primary", initialPath]) {
-    await primary.getByRole("button", { name: "Change", exact: true }).click();
+    await primary.getByRole("button", { name: "Edit primary folder", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Change primary folder" });
     await dialog.getByLabel("Location").fill(path);
     await dialog.getByRole("button", { name: "Update", exact: true }).click();
@@ -312,23 +342,84 @@ test("reverting the primary and removing unsaved backups returns to the saved se
   }
   expect(state.inspections.at(-1)?.primary_path).toBeUndefined();
   await page.getByRole("button", { name: "Remove D:\\New-backup", exact: true }).click();
-  await expect(page.getByText("Pending addition", { exact: true })).toHaveCount(0);
+  await expect(page.getByTitle("Pending addition", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
   expect(state.saves).toHaveLength(0);
+});
+
+test("Cancel changes restores the saved folders and clears draft approval and errors", async ({
+  page,
+}) => {
+  const state = await fixture(page);
+  state.separation = [
+    {
+      left: { root_id: "backup", binding_revision: 1, path: "D:\\New-backup" },
+      right: { root_id: "primary", binding_revision: 1, path: "D:\\Generated-primary" },
+      reason: "These folders use different storage mappings.",
+    },
+  ];
+  await page.goto("/#/settings?section=music_roots");
+  const primary = page.getByRole("region", { name: "Primary library", exact: true });
+  const savedPrimary = await primary.locator(".library-primary-path > p").innerText();
+  const cancel = page.getByRole("button", { name: "Cancel changes", exact: true });
+  await expect(cancel).toBeDisabled();
+  await primary.getByRole("button", { name: "Edit primary folder", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Change primary folder" });
+  await dialog.getByLabel("Location").fill("D:\\New-primary");
+  await dialog.getByRole("button", { name: "Update", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(await add(page, "D:\\New-backup")).toHaveCount(0);
+  await page.getByRole("button", { name: "Remove D:\\Existing-backup", exact: true }).click();
+  await expect(page.getByTitle("Pending removal", { exact: true })).toBeVisible();
+  const confirm = page.getByRole("checkbox");
+  await confirm.check();
+  state.rejectRemoval = true;
+  await page.getByRole("button", { name: "Remove D:\\New-backup", exact: true }).click();
+  await expect(
+    page.getByText("The folder selection changed. Try again.", { exact: true }),
+  ).toBeVisible();
+  await confirm.check();
+  const inspections = state.inspections.length;
+  await cancel.click();
+  await expect(primary.locator(".library-primary-path > p")).toHaveText(savedPrimary);
+  await expect(primary.getByText("Active", { exact: true })).toHaveClass(/badge/);
+  await expect(page.getByText("D:\\New-backup", { exact: true })).toHaveCount(0);
+  await expect(page.getByTitle("Pending removal", { exact: true })).toHaveCount(0);
+  await expect(
+    page.getByText("The folder selection changed. Try again.", { exact: true }),
+  ).toHaveCount(0);
+  await expect(confirm).toHaveCount(0);
+  await expect(page.getByText("Save waits for unfinished work", { exact: false })).toHaveCount(0);
+  await expect(cancel).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  expect(state.inspections).toHaveLength(inspections);
+  expect(state.saves).toHaveLength(0);
+  state.rejectRemoval = false;
+  await expect(await add(page, "D:\\New-backup")).toHaveCount(0);
+  await expect(confirm).not.toBeChecked();
 });
 
 test("separation confirmation belongs to the whole draft and resets after edits", async ({
   page,
 }) => {
   const state = await fixture(page);
-  state.separation = ["D:\\New-backup", "\\\\generated-host\\Other-library"];
+  state.separation = [
+    {
+      left: { root_id: "backup", binding_revision: 1, path: "D:\\New-backup" },
+      right: { root_id: "other", binding_revision: 3, path: "\\\\generated-host\\Other-library" },
+      reason:
+        "These folders use different storage mappings. Domus cannot check whether those mappings expose the same files.",
+    },
+  ];
   await page.goto("/#/settings?section=music_roots");
   await expect(await add(page, "D:\\New-backup")).toHaveCount(0);
   const confirm = page.getByRole("checkbox", {
-    name: "I confirm that these folders are separate.",
+    name: "I confirm that each listed pair is separate and does not expose the same files.",
   });
   const save = page.getByRole("button", { name: "Save", exact: true });
   await expect(save).toBeDisabled();
+  await expect(page.getByText(state.separation[0]!.reason, { exact: true })).toBeVisible();
+  await expect(page.getByRole("checkbox")).toHaveCount(1);
   await confirm.check();
   await expect(save).toBeEnabled();
   await expect(await add(page, "D:\\Other-backup")).toHaveCount(0);
@@ -342,20 +433,25 @@ test("separation confirmation belongs to the whole draft and resets after edits"
     );
     await page.screenshot({ path: test.info().outputPath(`folders-${width}.png`) });
   }
-  await page.getByRole("button", { name: "Change", exact: true }).click();
+  await page.getByRole("button", { name: "Edit primary folder", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Change primary folder" });
   await expect(dialog.getByLabel("Location")).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(dialog.getByRole("button", { name: "Browse…" })).toBeFocused();
   await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(dialog.getByRole("button", { name: "Update", exact: true })).toBeFocused();
   await page.keyboard.press("Shift+Tab");
+  await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Shift+Tab");
-  await expect(dialog.getByRole("button", { name: "Close", exact: true })).toBeFocused();
+  await expect(dialog.getByLabel("Location")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Change", exact: true })).toBeFocused();
+  await expect(
+    page.getByRole("button", { name: "Edit primary folder", exact: true }),
+  ).toBeFocused();
 });
 
 test("unknown Save retries keep the exact request ID and reviewed draft", async ({ page }) => {
@@ -382,11 +478,131 @@ test("unknown Save retries keep the exact request ID and reviewed draft", async 
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText("Save is not confirmed.", { exact: false })).toBeVisible();
   await expect(page.getByRole("button", { name: "Add backup", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Cancel changes", exact: true })).toBeDisabled();
   state.loseResponse = false;
   await page.getByRole("button", { name: "Retry Save", exact: true }).click();
   await expect(page.getByText("Folder changes saved, waiting", { exact: true })).toBeVisible();
   expect(state.saves).toHaveLength(2);
   expect(state.saves[0]).toEqual(state.saves[1]);
+});
+
+test("folder controls and both dialog layouts fit the supported widths", async ({ page }) => {
+  await fixture(page);
+  await page.goto("/#/settings?section=music_roots");
+  await expect(
+    await add(page, `D:\\Generated-backup\\${"Long folder name ".repeat(8)}`),
+  ).toHaveCount(0);
+  const primary = page.getByRole("region", { name: "Primary library", exact: true });
+  const backups = page.getByRole("region", { name: "Backup libraries", exact: true });
+  for (const width of [375, 768, 1280, 1920]) {
+    await page.setViewportSize({ width, height: 1000 });
+    const edit = primary.getByRole("button", { name: "Edit primary folder", exact: true });
+    await edit.scrollIntoViewIfNeeded();
+    await expect(edit).toHaveAttribute("title", "Edit primary folder");
+    const active = primary.getByText("Active", { exact: true });
+    await expect(active).toHaveClass(/badge/);
+    const activeBox = (await active.boundingBox())!;
+    const editBox = (await edit.boundingBox())!;
+    expect(activeBox.x + activeBox.width).toBeLessThan(editBox.x);
+    expect(
+      Math.abs(activeBox.y + activeBox.height / 2 - editBox.y - editBox.height / 2),
+    ).toBeLessThan(2);
+    expect(Math.abs(editBox.width - editBox.height)).toBeLessThan(1);
+    const table = backups.getByRole("table", { name: "Backup folders" });
+    for (const row of await table.locator("tbody tr").all()) {
+      const cells = row.getByRole("cell");
+      for (const index of [1, 2]) {
+        await expect(cells.nth(index)).toHaveCSS("text-align", "right");
+      }
+      const action = row.getByRole("button");
+      await action.scrollIntoViewIfNeeded();
+      await expect(action).toBeInViewport({ ratio: 1 });
+      const cellBox = (await cells.nth(2).boundingBox())!;
+      const actionBox = (await action.boundingBox())!;
+      const backupActive = cells.nth(1).getByText("Active", { exact: true });
+      if (await backupActive.count()) {
+        await expect(backupActive).toHaveClass((await active.getAttribute("class"))!);
+        const badgeBox = (await backupActive.boundingBox())!;
+        expect(Math.abs(actionBox.x - badgeBox.x - badgeBox.width - 12)).toBeLessThan(2);
+        expect(
+          Math.abs(badgeBox.y + badgeBox.height / 2 - actionBox.y - actionBox.height / 2),
+        ).toBeLessThan(2);
+      }
+      expect(Math.abs(cellBox.x + cellBox.width - 12 - actionBox.x - actionBox.width)).toBeLessThan(
+        2,
+      );
+    }
+    const addBackup = backups.getByRole("button", { name: "Add backup", exact: true });
+    await expect(addBackup.locator("..")).toHaveCSS("border-top-style", "solid");
+    const actionsBox = (await addBackup.locator("..").boundingBox())!;
+    const addBox = (await addBackup.boundingBox())!;
+    expect(Math.abs(actionsBox.x + actionsBox.width - 12 - addBox.x - addBox.width)).toBeLessThan(
+      2,
+    );
+    await page.screenshot({ path: test.info().outputPath(`folder-layout-${width}.png`) });
+    const footer = page.getByRole("group", { name: "Settings save actions" });
+    for (const label of ["Cancel changes", "Save"]) {
+      const action = footer.getByRole("button", { name: label, exact: true });
+      await expect(action).toBeInViewport({ ratio: 1 });
+    }
+    if (width >= 768) {
+      const cancelBox = (await footer
+        .getByRole("button", { name: "Cancel changes", exact: true })
+        .boundingBox())!;
+      const saveBox = (await footer
+        .getByRole("button", { name: "Save", exact: true })
+        .boundingBox())!;
+      expect(Math.abs(cancelBox.y - saveBox.y)).toBeLessThan(2);
+    }
+    for (const isPrimary of [true, false]) {
+      const opener = isPrimary
+        ? primary.getByRole("button", { name: "Edit primary folder", exact: true })
+        : addBackup;
+      await opener.click();
+      const dialog = page.getByRole("dialog", {
+        name: isPrimary ? "Change primary folder" : "Add backup folder",
+        exact: true,
+      });
+      const input = dialog.getByLabel("Location", { exact: true });
+      const browse = dialog.getByRole("button", { name: "Browse…" });
+      const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
+      const submit = dialog.getByRole("button", {
+        name: isPrimary ? "Update" : "Add",
+        exact: true,
+      });
+      await expect(input).toBeFocused();
+      await expect(dialog).toHaveAccessibleDescription(
+        /Enter a folder path on the application host/,
+      );
+      await expect(dialog.getByRole("heading")).toHaveCSS(
+        "font-family",
+        await input.evaluate((element) => getComputedStyle(element).fontFamily),
+      );
+      await expect(dialog.getByRole("button", { name: "Close", exact: true })).toHaveCount(0);
+      for (const control of [input, browse, cancel, submit]) {
+        await expect(control).toBeInViewport({ ratio: 1 });
+        const bounds = (await control.boundingBox())!;
+        const dialogBounds = (await dialog.boundingBox())!;
+        expect(bounds.x).toBeGreaterThanOrEqual(dialogBounds.x);
+        expect(bounds.x + bounds.width).toBeLessThanOrEqual(dialogBounds.x + dialogBounds.width);
+      }
+      const instructionBox = (await dialog.locator(".dialog-heading p").boundingBox())!;
+      const inputBox = (await input.boundingBox())!;
+      const browseBox = (await browse.boundingBox())!;
+      expect(instructionBox.y + instructionBox.height).toBeLessThan(inputBox.y);
+      expect(Math.abs(inputBox.y - browseBox.y)).toBeLessThan(2);
+      expect(browseBox.x).toBeGreaterThan(inputBox.x);
+      await expect(cancel.locator("..")).toHaveClass("dialog-footer");
+      await page.screenshot({
+        path: test.info().outputPath(`${isPrimary ? "primary" : "backup"}-dialog-${width}.png`),
+      });
+      await input.fill("D:\\Cancelled-selection");
+      await cancel.click();
+      await expect(dialog).toHaveCount(0);
+      await expect(opener).toBeFocused();
+      await expect(page.getByText("D:\\Cancelled-selection", { exact: true })).toHaveCount(0);
+    }
+  }
 });
 
 test("a lost Save response can recover without another submission", async ({ page }) => {
@@ -401,6 +617,61 @@ test("a lost Save response can recover without another submission", async ({ pag
   expect(state.saves).toHaveLength(1);
 });
 
+test("all folder pills share one line while long library paths wrap", async ({ page }) => {
+  await fixture(page);
+  const locations: Location[] = ["main", "backup"].map((kind, index) => ({
+    id: index + 1,
+    kind,
+    root: `storage-root:generated-${kind}`,
+    display_path: `\\\\generated-host\\Music\\${"Long folder name ".repeat(8)}\\${kind}`,
+    coverage: "incomplete",
+    scan_only: true,
+    native_identity: null,
+    last_error: "Some folders could not be read.",
+    observed_at: null,
+  }));
+  await page.route("**/api/locations?*", (route) => route.fulfill({ json: locations }));
+  await page.goto("/#/settings?section=music_roots");
+  const primary = page.getByRole("region", { name: "Primary library", exact: true });
+  const backups = page.getByRole("region", { name: "Backup libraries", exact: true });
+  for (const width of [375, 768, 1280, 1920]) {
+    await page.setViewportSize({ width, height: 1000 });
+    for (const region of [primary, backups]) {
+      const pills = region.locator(".library-folder-status-pills");
+      await expect(pills.locator(".badge")).toHaveCount(4);
+      const group = (await pills.boundingBox())!;
+      for (const label of ["Setup required", "Scan only", "Scan needs attention"]) {
+        const pill = pills.getByTitle(label, { exact: true });
+        await expect(pill.locator("svg")).toBeVisible();
+        await expect(pill.locator(".visually-hidden")).toHaveText(label);
+      }
+      for (const pill of await pills.locator(".badge").all()) {
+        const box = (await pill.boundingBox())!;
+        expect(Math.abs(box.y + box.height / 2 - group.y - group.height / 2)).toBeLessThan(1);
+        expect(box.x).toBeGreaterThanOrEqual(group.x);
+        expect(box.x + box.width).toBeLessThanOrEqual(group.x + group.width);
+      }
+      const path = region.locator(".library-folder-path").first();
+      const pathBox = (await path.boundingBox())!;
+      const lineHeight = await path.evaluate((element) =>
+        Number.parseFloat(getComputedStyle(element).lineHeight),
+      );
+      expect(pathBox.height).toBeGreaterThan(lineHeight);
+      expect(pathBox.width).toBeGreaterThan(0);
+      expect(pathBox.x + pathBox.width).toBeLessThanOrEqual(group.x);
+      const action = region.getByRole("button", {
+        name: region === primary ? "Edit primary folder" : /^Remove /,
+        exact: region === primary,
+      });
+      await action.scrollIntoViewIfNeeded();
+      await expect(action).toBeInViewport({ ratio: 1 });
+    }
+    const pane = page.getByRole("region", { name: "Settings content", exact: true });
+    expect(await pane.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await page.screenshot({ path: test.info().outputPath(`folder-pills-${width}.png`) });
+  }
+});
+
 test("pending scans and incomplete coverage remain distinct from full completion", async ({
   page,
 }) => {
@@ -409,8 +680,8 @@ test("pending scans and incomplete coverage remain distinct from full completion
   state.runtimeReady = true;
   state.saved = { expected_revision: "old", backup_ids: [9001], additions: [] };
   state.scans = [{ location_id: 9001, state: "pending", last_error: "Waiting for a worker." }];
-  await page.goto("/#/settings?section=music_roots");
-  await expect(page.getByText("Active · Automatic scan pending", { exact: true })).toBeVisible();
+  await page.goto("/#/library-scans");
+  await expect(page.getByText("Automatic scan: Pending", { exact: true })).toBeVisible();
   await expect(page.getByText("Waiting for a worker.", { exact: true })).toBeVisible();
   await page.clock.install();
   state.scans = [{ location_id: 9001, state: "complete", last_error: null }];
@@ -432,7 +703,7 @@ test("pending scans and incomplete coverage remain distinct from full completion
     }),
   );
   await page.clock.runFor(3000);
-  await expect(page.getByText("Current scan: Last scan incomplete", { exact: true })).toBeVisible();
+  await expect(page.getByText("Last scan incomplete", { exact: true })).toBeVisible();
   await expect(page.getByText("Some folders could not be read.", { exact: true })).toBeVisible();
 });
 
@@ -442,8 +713,8 @@ test("per-folder scans keep polling after a later folder change", async ({ page 
   state.runtimeReady = true;
   state.saved = { expected_revision: "old", backup_ids: [9001], additions: [] };
   state.locationScan = { location_id: 9001, state: "pending", last_error: null };
-  await page.goto("/#/settings?section=music_roots");
-  await expect(page.getByText("Active · Automatic scan pending", { exact: true })).toBeVisible();
+  await page.goto("/#/library-scans");
+  await expect(page.getByText("Automatic scan: Pending", { exact: true })).toBeVisible();
   await expect(
     page.getByText("Waiting for a worker or scan submission.", { exact: true }),
   ).toBeVisible();
@@ -454,12 +725,10 @@ test("per-folder scans keep polling after a later folder change", async ({ page 
     last_error: "The worker stopped.",
   };
   await page.clock.runFor(3000);
-  await expect(
-    page.getByText("Active · Automatic scan interrupted", { exact: true }),
-  ).toBeVisible();
+  await expect(page.getByText("Automatic scan: Interrupted", { exact: true })).toBeVisible();
   state.locationScan = { location_id: 9001, state: "failed", last_error: "The folder is offline." };
   await page.clock.runFor(3000);
-  await expect(page.getByText("Active · Automatic scan failed", { exact: true })).toBeVisible();
+  await expect(page.getByText("Automatic scan: Failed", { exact: true })).toBeVisible();
   await expect(page.getByText("The folder is offline.", { exact: true })).toBeVisible();
   expect(state.scans).toHaveLength(0);
 });
@@ -475,16 +744,17 @@ test("a completed automatic request keeps its error separate from current covera
   };
   state.coverage = "scanning";
   await page.goto("/#/settings?section=music_roots");
-  await expect(
-    page.getByText("Active · Automatic scan needs attention", { exact: true }),
-  ).toBeVisible();
+  await expect(page.getByTitle("Scan needs attention", { exact: true })).toBeVisible();
+  await expect(page.getByText("The automatic scan stopped.", { exact: true })).toHaveCount(0);
+  await page.getByRole("link", { name: "View Library scans" }).click();
+  await expect(page.getByText("Automatic scan: Needs attention", { exact: true })).toBeVisible();
   await expect(page.getByText("The automatic scan stopped.", { exact: true })).toBeVisible();
-  await expect(page.getByText("Current scan: Scan in progress", { exact: true })).toBeVisible();
+  await expect(page.getByText("Scan in progress", { exact: true })).toBeVisible();
   await page.clock.install();
   state.coverage = "incomplete";
   state.locationError = "Some folders could not be read.";
   await page.clock.runFor(3000);
-  await expect(page.getByText("Current scan: Last scan incomplete", { exact: true })).toBeVisible();
+  await expect(page.getByText("Last scan incomplete", { exact: true })).toBeVisible();
   await expect(page.getByText("Some folders could not be read.", { exact: true })).toBeVisible();
   await expect(page.getByText("The automatic scan stopped.", { exact: true })).toBeVisible();
 });
@@ -538,7 +808,9 @@ test("read-only settings disable every folder command", async ({ page }) => {
     route.fulfill({ json: { read_only: true } }),
   );
   await page.goto("/#/settings?section=music_roots");
-  await expect(page.getByRole("button", { name: "Change", exact: true })).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Edit primary folder", exact: true }),
+  ).toBeDisabled();
   await expect(
     page.getByRole("button", { name: "Remove D:\\Existing-backup", exact: true }),
   ).toBeDisabled();

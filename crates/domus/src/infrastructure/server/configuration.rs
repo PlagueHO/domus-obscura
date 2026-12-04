@@ -397,8 +397,14 @@ impl ConfigurationService {
     /// Open only the state selected by this frozen host configuration.
     /// The caller chooses current-schema or snapshot behavior explicitly.
     pub fn open_store(&self, mode: StoreOpenMode) -> Result<Store> {
+        let directory = self
+            .path
+            .parent()
+            .ok_or(Error::Internal("configuration parent missing"))?
+            .to_owned();
         Store::open_scoped(&self.active.database, self.state_storage.client(), mode)?
             .with_paired_media(self.paired_media.clone())
+            .map(|store| store.with_soulseek_account_directory(directory))
     }
 
     /// Read bounded local input through an admitted private directory handle.
@@ -590,11 +596,6 @@ impl ConfigurationService {
         .flatten()
         {
             resolve(&mut acquisition.staging_root);
-            if acquisition.credentials_file.as_os_str().is_empty()
-                && let Some(account) = &configuration.soulseek_account
-            {
-                acquisition.credentials_file = account.credentials_file.clone();
-            }
             resolve(&mut acquisition.credentials_file);
         }
         if let Some(account) = configuration
@@ -603,11 +604,6 @@ impl ConfigurationService {
             .and_then(|worker| worker.sharing.as_mut())
             .and_then(|sharing| sharing.account.as_mut())
         {
-            if account.credentials_file.as_os_str().is_empty()
-                && let Some(selected) = &configuration.soulseek_account
-            {
-                account.credentials_file = selected.credentials_file.clone();
-            }
             resolve(&mut account.credentials_file);
         }
     }
@@ -1510,6 +1506,9 @@ impl ConfigurationService {
                     }),
             )
         {
+            if field.ends_with(".credentials_file") && file.as_os_str().is_empty() {
+                continue;
+            }
             valid_reference(file).map_err(|_| {
                 issue(
                     field,
@@ -1618,6 +1617,7 @@ impl ConfigurationService {
         {
             paths.push(local.credentials_file.clone());
         }
+        paths.retain(|path| !path.as_os_str().is_empty());
         paths
     }
 

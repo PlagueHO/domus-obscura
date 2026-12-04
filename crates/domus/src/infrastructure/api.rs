@@ -472,22 +472,11 @@ impl Api {
                 "/api/system/folders/close",
                 post(folder_browser::close_host_folder).layer(DefaultBodyLimit::max(512)),
             )
-            .route("/api/system/soulseek-account", get(soulseek_account_status))
             .route(
-                "/api/system/soulseek-account/changes",
-                post(save_soulseek_account).layer(DefaultBodyLimit::max(4096)),
-            )
-            .route(
-                "/api/system/soulseek-account/changes/{id}",
-                get(soulseek_account_change),
-            )
-            .route(
-                "/api/system/soulseek-account/changes/{id}/activate",
-                post(activate_soulseek_account).layer(DefaultBodyLimit::max(1024)),
-            )
-            .route(
-                "/api/system/soulseek-account/changes/{id}/cancel",
-                post(cancel_soulseek_account).layer(DefaultBodyLimit::max(1024)),
+                "/api/system/soulseek-account",
+                get(soulseek_account_status)
+                    .post(save_soulseek_account)
+                    .layer(DefaultBodyLimit::max(4096)),
             )
             .route(
                 "/api/library/primary/inspect",

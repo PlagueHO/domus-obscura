@@ -32,7 +32,7 @@ mod recovery;
 mod restore;
 mod sessions;
 mod soulseek_account;
-pub use soulseek_account::SoulseekAccountChange;
+pub(crate) use soulseek_account::SavedSoulseekAccount;
 mod source_candidates;
 mod transfer_evidence;
 mod transfers;
@@ -109,6 +109,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/036_soulseek_account.sql"),
     include_str!("../../migrations/037_backup_activation_admission.sql"),
     include_str!("../../migrations/038_library_change_scans.sql"),
+    include_str!("../../migrations/039_soulseek_account_settings.sql"),
 ];
 
 pub struct Store {
@@ -119,6 +120,7 @@ pub struct Store {
     paired_media: Option<std::sync::Arc<super::filesystem::media_adapter::SelectedMedia>>,
     cache: Option<std::sync::Arc<dyn crate::application::services::cache::Cache>>,
     worker_stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    soulseek_account_directory: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy)]
@@ -142,9 +144,24 @@ pub struct StoreSource {
     directory: std::sync::Arc<super::filesystem::LibraryDirectory>,
     filesystem: Option<std::sync::Arc<super::filesystem::FilesystemClient>>,
     paired_media: Option<std::sync::Arc<super::filesystem::media_adapter::SelectedMedia>>,
+    soulseek_account_directory: Option<PathBuf>,
 }
 
 impl StoreSource {
+    pub(crate) fn soulseek_account_path(&self) -> Result<&Path> {
+        self.soulseek_account_directory.as_deref().ok_or_else(|| {
+            Error::Conflict(
+                "Saved Soulseek accounts require the host account configuration.".into(),
+            )
+        })
+    }
+
+    pub(crate) fn soulseek_account_directory(&self) -> Result<super::filesystem::LibraryDirectory> {
+        self.filesystem()?
+            .open_application(self.soulseek_account_path()?)?
+            .into_directory()
+    }
+
     pub(crate) fn read_input(&self, path: &Path, maximum: u64, sensitive: bool) -> Result<Vec<u8>> {
         super::filesystem::read_local_file_for(self.filesystem.as_ref(), path, maximum, sensitive)
     }
@@ -200,6 +217,7 @@ impl StoreSource {
             matches!(mode, StoreOpenMode::ReadCurrent | StoreOpenMode::Snapshot),
         )?;
         store.paired_media = self.paired_media.clone();
+        store.soulseek_account_directory = self.soulseek_account_directory.clone();
         if matches!(mode, StoreOpenMode::Snapshot) {
             store.connection.execute_batch("BEGIN DEFERRED;")?;
             require_current_schema(&store.connection)?;
@@ -380,6 +398,7 @@ impl Store {
             directory,
             filesystem: Some(client.clone()),
             paired_media: None,
+            soulseek_account_directory: None,
         }
         .open(mode)
     }
@@ -391,6 +410,7 @@ impl Store {
             directory: self.directory.clone(),
             filesystem: self.filesystem.clone(),
             paired_media: self.paired_media.clone(),
+            soulseek_account_directory: self.soulseek_account_directory.clone(),
         }
     }
 
@@ -414,6 +434,7 @@ impl Store {
                 paired_media: None,
                 cache: None,
                 worker_stop: None,
+                soulseek_account_directory: None,
             });
         }
         if !upgrade {
@@ -449,6 +470,7 @@ impl Store {
             paired_media: None,
             cache: None,
             worker_stop: None,
+            soulseek_account_directory: None,
         })
     }
 
@@ -461,6 +483,7 @@ impl Store {
             directory,
             filesystem: None,
             paired_media: None,
+            soulseek_account_directory: None,
         }
         .open(mode)
     }
@@ -482,6 +505,11 @@ impl Store {
         self.paired_media = media;
         self.require_paired_media_bindings()?;
         Ok(self)
+    }
+
+    pub(crate) fn with_soulseek_account_directory(mut self, directory: PathBuf) -> Self {
+        self.soulseek_account_directory = Some(directory);
+        self
     }
 
     pub(crate) fn cache(

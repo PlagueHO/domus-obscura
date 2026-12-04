@@ -1,238 +1,193 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
-test("Soulseek account is saved once, cleared, and applied only by a separate restart", async ({
+const endpoint = "**/api/system/soulseek-account";
+const initial = {
+  available: true,
+  reason: null,
+  configured: false,
+  username: null as string | null,
+  revision: "a".repeat(64),
+  request_token: null as string | null,
+};
+
+function controls(page: Page) {
+  const form = page.getByRole("region", { name: "Soulseek account credentials" });
+  return {
+    form,
+    username: form.getByLabel("Username", { exact: true }),
+    password: form.getByLabel("Password", { exact: true }),
+    save: page
+      .getByRole("group", { name: "Settings save actions" })
+      .getByRole("button", { name: "Save account", exact: true }),
+  };
+}
+
+test("account saves immediately, keeps both fields visible, and retains an untouched password", async ({
   page,
 }, testInfo) => {
   await page.setViewportSize({
     width: testInfo.project.name === "narrow" ? 375 : 1280,
     height: 900,
   });
-  let saved = false;
-  let active = false;
-  let saves = 0;
-  let activations = 0;
-  const change = () => ({
-    id: 18,
-    state: active ? "active" : "approved",
-    configuration_revision: active ? "b".repeat(64) : null,
-    last_error: null,
-  });
-  await page.route("**/api/system/soulseek-account**", async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path.endsWith("/soulseek-account")) {
-      await route.fulfill({
-        json: {
-          available: true,
-          reason: null,
-          configured: active,
-          active_revision: (active ? "b" : "a").repeat(64),
-          pending_change_id: saved && !active ? 18 : null,
-        },
-      });
-    } else if (path.endsWith("/activate")) {
-      activations++;
-      active = true;
-      await route.fulfill({ status: 202, json: null });
-    } else if (path.endsWith("/changes")) {
-      saves++;
+  let state = { ...initial };
+  const saves: unknown[] = [];
+  await page.route(endpoint, async (route) => {
+    if (route.request().method() === "POST") {
       expect(route.request().headers()["x-domus-csrf"]).toBe("1");
-      expect(route.request().postDataJSON()).toEqual({
-        expected_revision: "a".repeat(64),
-        username: "generated-browser-user",
-        password: "generated-browser-password",
-      });
-      saved = true;
-      await route.fulfill({ json: change() });
-    } else {
-      await route.fulfill({ json: change() });
+      const body = route.request().postDataJSON();
+      saves.push(body);
+      expect(body.request_token).toMatch(/^[a-f0-9]{32}$/);
+      expect(body.expected_revision).toBe(state.revision);
+      state = {
+        ...state,
+        configured: true,
+        username: body.username,
+        request_token: body.request_token,
+        revision: String(saves.length).repeat(64),
+      };
     }
+    await route.fulfill({ json: state });
   });
-  await page.goto("/#/settings");
-  if (testInfo.project.name === "narrow") {
-    const picker = page.getByRole("combobox", { name: "Settings section" });
-    await expect(picker.locator('option[value="music_soulseek"]')).toHaveCount(0);
-    await picker.selectOption("music_acquisition");
-  } else {
-    const nav = page.getByRole("navigation", { name: "Configuration sections" });
-    await expect(nav.getByRole("button", { name: "Soulseek account" })).toHaveCount(0);
-    await nav.getByRole("button", { name: "Acquisition", exact: true }).click();
-  }
-  await expect(page.getByRole("heading", { name: "Acquisition", exact: true })).toBeVisible();
-  const card = page.locator('[data-slot="header-card"]').filter({
-    has: page.getByRole("heading", { name: "Soulseek account", exact: true }),
-  });
-  const form = card.getByRole("region", { name: "Soulseek account credentials" });
-  const save = page
-    .getByRole("group", { name: "Settings save actions" })
-    .getByRole("button", { name: "Save account", exact: true });
-  await expect(form.getByLabel("Soulseek username", { exact: true })).toBeEnabled();
-  await expect(form.getByLabel("Soulseek password", { exact: true })).toHaveAttribute(
-    "type",
-    "password",
-  );
-  await expect(form.getByRole("button", { name: "Check account status" })).toHaveCount(0);
+  await page.goto("/#/settings?section=music_acquisition");
+  const { form, username, password, save } = controls(page);
+  await expect(username).toBeEnabled();
   await expect(save).toBeDisabled();
-  await form.getByLabel("Soulseek username", { exact: true }).fill("generated-browser-user");
+  await username.fill("generated-browser-user");
   await expect(save).toBeDisabled();
-  await form.getByLabel("Soulseek password", { exact: true }).fill("generated-browser-password");
+  await password.fill("generated-browser-password");
+  await save.click();
+  await expect(form.getByText("Account saved.", { exact: true })).toBeVisible();
+  await expect(username).toHaveValue("generated-browser-user");
+  await expect(password).toHaveValue("");
+  await expect(password).toHaveAttribute("placeholder", "••••••••");
+  await expect(save).toBeDisabled();
+  await expect(
+    page.getByRole("button", {
+      name: /Check account status|Restart and apply account|Cancel saved account/,
+    }),
+  ).toHaveCount(0);
+  expect(saves[0]).toMatchObject({ password: "generated-browser-password" });
+  await username.fill("generated-renamed-user");
   await expect(save).toBeEnabled();
+  await save.click();
+  await expect(save).toBeDisabled();
+  expect(saves[1]).toMatchObject({ username: "generated-renamed-user", password: null });
+  await password.scrollIntoViewIfNeeded();
   await page.screenshot({
-    path: test.info().outputPath("soulseek-account-form.png"),
+    path: test.info().outputPath("soulseek-account-saved.png"),
     fullPage: true,
   });
-  expect((await save.boundingBox())?.width).toBe(224);
-  await save.click();
-  await expect(form.getByText("Account saved, not yet active", { exact: true })).toBeVisible();
-  await expect(form.getByLabel("Soulseek password", { exact: true })).toHaveCount(0);
-  expect(saves).toBe(1);
-  expect(activations).toBe(0);
-  await form.getByRole("button", { name: "Restart and apply account", exact: true }).click();
-  await expect(
-    form.getByText("Account applied. No login was started.", { exact: true }),
-  ).toBeVisible();
-  await expect(form.getByLabel("Soulseek password", { exact: true })).toHaveValue("");
-  await expect(save).toBeDisabled();
-  expect(activations).toBe(1);
-  expect(saves).toBe(1);
-  if (testInfo.project.name === "narrow") {
-    await page.getByRole("combobox", { name: "Settings section" }).selectOption("general");
-  } else {
-    await page
-      .getByRole("navigation", { name: "Configuration sections" })
-      .getByRole("button", { name: "General", exact: true })
-      .click();
-  }
-  await expect(card).toHaveCount(0);
-  await expect(save).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test("lost account-save response is reconciled without resubmitting the password", async ({
+test("lost account-save response is confirmed internally without another submission", async ({
   page,
 }) => {
-  let saved = false;
+  let state = { ...initial };
   let saves = 0;
-  let state = "approved";
-  await page.route("**/api/system/soulseek-account**", async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path.endsWith("/soulseek-account")) {
-      await route.fulfill({
-        json: {
-          available: true,
-          reason: null,
-          configured: false,
-          active_revision: "a".repeat(64),
-          pending_change_id: saved && state === "approved" ? 21 : null,
-        },
-      });
-    } else if (path.endsWith("/changes")) {
+  await page.route(endpoint, async (route) => {
+    if (route.request().method() === "POST") {
       saves++;
-      saved = true;
+      const body = route.request().postDataJSON();
+      state = {
+        ...state,
+        configured: true,
+        username: body.username,
+        request_token: body.request_token,
+        revision: "b".repeat(64),
+      };
       await route.abort("connectionreset");
     } else {
-      await route.fulfill({
-        json: { id: 21, state, configuration_revision: null, last_error: null },
-      });
-    }
-  });
-  await page.goto("/#/settings?section=music_soulseek");
-  const form = page.getByRole("region", { name: "Soulseek account credentials" });
-  await expect(form.getByLabel("Soulseek username", { exact: true })).toBeEnabled();
-  await form.getByLabel("Soulseek username", { exact: true }).fill("generated-loss-user");
-  await form.getByLabel("Soulseek password", { exact: true }).fill("generated-loss-password");
-  await page
-    .getByRole("group", { name: "Settings save actions" })
-    .getByRole("button", { name: "Save account", exact: true })
-    .click();
-  await expect(form.getByText("The save result is not confirmed.", { exact: false })).toBeVisible();
-  await form.getByRole("button", { name: "Check account status", exact: true }).click();
-  await expect(form.getByText("Account saved, not yet active", { exact: true })).toBeVisible();
-  await expect(
-    form.getByRole("button", { name: "Restart and apply account", exact: true }),
-  ).toBeEnabled();
-  expect(saves).toBe(1);
-  state = "failed";
-  await form.getByRole("button", { name: "Check account status", exact: true }).click();
-  await expect(
-    form.getByText("Account change failed or was cancelled", { exact: true }),
-  ).toBeVisible();
-  await expect(form.getByLabel("Soulseek password", { exact: true })).toHaveValue("");
-  expect(saves).toBe(1);
-});
-
-test("confirmed account rejections leave the form and restart controls usable", async ({
-  page,
-}) => {
-  const invalidPassword = "é".repeat(65);
-  const saveError = "Soulseek password must contain 1 through 128 bytes without control characters";
-  const restartError = "The supervisor is unavailable.";
-  let saved = false;
-  let active = false;
-  let reads = 0;
-  let activations = 0;
-  const change = () => ({
-    id: 22,
-    state: active ? "active" : "approved",
-    configuration_revision: active ? "b".repeat(64) : null,
-    last_error: null,
-  });
-  await page.route("**/api/system/soulseek-account**", async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path.endsWith("/soulseek-account")) {
-      await route.fulfill({
-        json: {
-          available: true,
-          reason: null,
-          configured: active,
-          active_revision: (active ? "b" : "a").repeat(64),
-          pending_change_id: saved && !active ? 22 : null,
-        },
-      });
-    } else if (path.endsWith("/changes")) {
-      if (route.request().postDataJSON().password === invalidPassword) {
-        await route.fulfill({ status: 400, json: { error: saveError } });
-      } else {
-        saved = true;
-        await route.fulfill({ json: change() });
-      }
-    } else if (path.endsWith("/activate")) {
-      if (++activations === 1) {
-        await route.fulfill({ status: 409, json: { error: restartError } });
-      } else {
-        active = true;
-        await route.fulfill({ status: 503 });
-      }
-    } else {
-      reads++;
-      await route.fulfill({ json: change() });
+      await route.fulfill({ json: state });
     }
   });
   await page.goto("/#/settings?section=music_acquisition");
-  const form = page.getByRole("region", { name: "Soulseek account credentials" });
-  const username = form.getByLabel("Soulseek username", { exact: true });
-  const password = form.getByLabel("Soulseek password", { exact: true });
-  const save = page
-    .getByRole("group", { name: "Settings save actions" })
-    .getByRole("button", { name: "Save account", exact: true });
-  await username.fill("generated-rejection-user");
-  await password.fill(invalidPassword);
+  const { form, username, password, save } = controls(page);
+  await username.fill("generated-loss-user");
+  await password.fill("generated-loss-password");
   await save.click();
-  await expect(form.getByRole("alert")).toContainText(saveError);
-  await expect(username).toHaveValue("generated-rejection-user");
-  await expect(password).toBeEnabled();
+  await expect(form.getByText("Account saved.", { exact: true })).toBeVisible();
+  await expect(username).toBeVisible();
   await expect(password).toHaveValue("");
   await expect(save).toBeDisabled();
-  await password.fill("generated-corrected-password");
+  expect(saves).toBe(1);
+});
+
+test("an uncertain save retries the same request and cannot claim another browser's save", async ({
+  page,
+}) => {
+  let state = { ...initial };
+  let saves = 0;
+  let original: unknown;
+  await page.route(endpoint, async (route) => {
+    if (route.request().method() === "POST") {
+      const body = route.request().postDataJSON();
+      if (++saves === 1) {
+        original = body;
+        state = {
+          ...state,
+          configured: true,
+          username: "another-browser-user",
+          request_token: "f".repeat(32),
+          revision: "c".repeat(64),
+        };
+        await route.abort("connectionreset");
+        return;
+      }
+      expect(body).toEqual(original);
+      state = {
+        ...state,
+        username: body.username,
+        request_token: body.request_token,
+        revision: "d".repeat(64),
+      };
+    }
+    await route.fulfill({ json: state });
+  });
+  await page.goto("/#/settings?section=music_acquisition");
+  const { form, username, password, save } = controls(page);
+  await username.fill("generated-retry-user");
+  await password.fill("generated-retry-password");
   await save.click();
+  await expect(form.getByText("Save is not confirmed.", { exact: false })).toBeVisible();
+  await expect(form.getByText("Account saved.", { exact: true })).toHaveCount(0);
+  await expect(username).toHaveValue("generated-retry-user");
+  await expect(password).toHaveValue("generated-retry-password");
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(form.getByText("Account saved.", { exact: true })).toBeVisible();
+  expect(saves).toBe(2);
+});
 
-  const restart = form.getByRole("button", { name: "Restart and apply account", exact: true });
-  await restart.click();
-  await expect(form.getByRole("alert")).toContainText(restartError);
-  await expect(restart).toBeEnabled();
-  await expect(form.getByRole("button", { name: "Cancel saved account" })).toBeEnabled();
-  await expect(form.getByRole("button", { name: "Check account status" })).toBeEnabled();
-  expect(reads).toBe(0);
-
-  await restart.click();
-  await expect(form.getByText("Account applied. No login was started.")).toBeVisible();
-  expect(reads).toBeGreaterThan(0);
+test("a rejected save preserves both inputs and header refresh gets current account settings", async ({
+  page,
+}) => {
+  let state = { ...initial, configured: true, username: "generated-original-user" };
+  let saves = 0;
+  await page.route(endpoint, async (route) => {
+    if (route.request().method() === "POST") {
+      saves++;
+      await route.fulfill({
+        status: 409,
+        json: { error: "The saved account changed. Refresh settings before saving your changes." },
+      });
+    } else {
+      await route.fulfill({ json: state });
+    }
+  });
+  await page.goto("/#/settings?section=music_acquisition");
+  const { form, username, password, save } = controls(page);
+  await expect(username).toHaveValue("generated-original-user");
+  await password.fill("generated-rejected-password");
+  await save.click();
+  await expect(form.getByRole("alert")).toContainText("The saved account changed.");
+  await expect(username).toHaveValue("generated-original-user");
+  await expect(password).toHaveValue("generated-rejected-password");
+  state = { ...state, username: "generated-current-user", revision: "e".repeat(64) };
+  const card = page
+    .locator('[data-slot="header-card"]')
+    .filter({ has: page.getByRole("heading", { name: "Soulseek account", exact: true }) });
+  await card.getByRole("button", { name: "Refresh settings", exact: true }).click();
+  await expect(username).toHaveValue("generated-current-user");
+  expect(saves).toBe(1);
 });

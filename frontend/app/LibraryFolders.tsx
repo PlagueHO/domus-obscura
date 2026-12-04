@@ -13,14 +13,17 @@ import {
   Button,
   Check,
   CompactTable,
+  DialogFooter,
+  DialogHeader,
   HeaderIconAction,
+  IconBadge,
   SettingsRow,
   SettingsSaveButton,
   Subcard,
 } from "./components/ui";
 import { Icon } from "./components/Media";
 import { FolderPicker } from "./FolderPicker";
-import { libraryFolder, indexStatus } from "./LibrarySetup";
+import { libraryFolder } from "./LibrarySetup";
 import { LibraryFolderChange, useLibraryFolderControl } from "./PrimaryLibrary";
 
 function FolderDialog({
@@ -57,6 +60,7 @@ function FolderDialog({
       ref={dialog}
       className="folder-picker library-folder-dialog"
       aria-labelledby="library-folder-dialog-title"
+      aria-describedby="library-folder-dialog-instruction"
       onCancel={(event) => {
         if (event.target !== event.currentTarget) return;
         event.preventDefault();
@@ -64,14 +68,13 @@ function FolderDialog({
         if (!command.busy) onClose();
       }}
     >
-      <header className="design-card-header">
-        <h2 id="library-folder-dialog-title">
-          {primary ? "Change primary folder" : "Add backup folder"}
-        </h2>
-        <Button variant="secondary" disabled={command.busy} onClick={onClose}>
-          Close
-        </Button>
-      </header>
+      <DialogHeader
+        titleId="library-folder-dialog-title"
+        title={primary ? "Change primary folder" : "Add backup folder"}
+        descriptionId="library-folder-dialog-instruction"
+      >
+        Enter a folder path on the application host, or browse to select one.
+      </DialogHeader>
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -82,11 +85,7 @@ function FolderDialog({
           });
         }}
       >
-        <SettingsRow
-          label="Location"
-          hint="Enter a path on the application host or browse for a folder."
-          wide
-        >
+        <SettingsRow label="Location" wide>
           {(attributes) => (
             <div className="path-field">
               <input
@@ -113,9 +112,14 @@ function FolderDialog({
           )}
         </SettingsRow>
         <Alert error={command.error} />
-        <Button type="submit" width="small" disabled={busy || !path.trim()} busy={command.busy}>
-          {primary ? "Update" : "Add"}
-        </Button>
+        <DialogFooter>
+          <Button variant="secondary" width="small" disabled={command.busy} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" width="small" disabled={busy || !path.trim()} busy={command.busy}>
+            {primary ? "Update" : "Add"}
+          </Button>
+        </DialogFooter>
       </form>
       {picking && (
         <FolderPicker
@@ -335,60 +339,52 @@ export function LibraryFolders({
     }
   }
 
+  async function cancelChanges() {
+    if (busy || !dirty) return;
+    saveId.current = undefined;
+    setPrimaryPath(undefined);
+    setRemoved([]);
+    setAdditions([]);
+    setPreview(undefined);
+    setConfirmed(false);
+  }
+
   function folderStatus(location: Location) {
-    if (disabled || status.error || status.loading) return <span>Status unavailable</span>;
+    if (disabled || status.error || status.loading)
+      return (
+        <IconBadge label="Status unavailable" tone="warning">
+          <Icon name="warning" />
+        </IconBadge>
+      );
     const scan =
       location.automatic_scan ?? change?.scans.find((item) => item.location_id === location.id);
-    const scanLabels: Record<string, string> = {
-      pending: "Automatic scan pending",
-      queued: "Automatic scan queued",
-      running: "Automatic scan in progress",
-      waiting: "Automatic scan waiting",
-      failed: "Automatic scan failed",
-      interrupted: "Automatic scan interrupted",
-      complete: scan?.last_error ? "Automatic scan needs attention" : "Automatic scan finished",
-    };
-    const scanLabel = scan
-      ? (scanLabels[scan.state] ?? "Scan status unknown")
-      : indexStatus(location);
     return (
       <>
-        <span>
-          {change?.state === "active" && !change.runtime_ready && !change.historical
-            ? "Activation not confirmed"
-            : applying
-              ? "Currently active"
-              : "Active"}
-          {" · "}
-          {scanLabel}
-        </span>
-        {!location.native_identity && <Badge tone="warning">Setup required</Badge>}
-        {location.scan_only && <Badge>Scan only</Badge>}
-        {scan && (
-          <div className={location.coverage === "incomplete" ? "warning" : "muted"}>
-            Current scan: {indexStatus(location)}
-          </div>
+        {change?.state === "active" && !change.runtime_ready && !change.historical ? (
+          <IconBadge label="Activation not confirmed" tone="warning">
+            <Icon name="clock" />
+          </IconBadge>
+        ) : (
+          <Badge tone={applying ? "warning" : "success"}>Active</Badge>
         )}
-        {scan?.last_error && (
-          <div className="warning">
-            Automatic scan: <span>{scan.last_error}</span>
-          </div>
+        {!location.native_identity && (
+          <IconBadge label="Setup required" tone="warning">
+            <Icon name="settings" />
+          </IconBadge>
         )}
-        {location.last_error && (
-          <div className="warning">
-            Current scan: <span>{location.last_error}</span>
-          </div>
+        {location.scan_only && (
+          <IconBadge label="Scan only">
+            <Icon name="eye" />
+          </IconBadge>
         )}
-        {scan?.state === "pending" && !scan.last_error && (
-          <div className="muted">Waiting for a worker or scan submission.</div>
+        {(location.coverage === "incomplete" ||
+          location.last_error ||
+          scan?.last_error ||
+          ["failed", "interrupted"].includes(scan?.state ?? "")) && (
+          <IconBadge label="Scan needs attention" tone="warning">
+            <Icon name="warning" />
+          </IconBadge>
         )}
-        {scan &&
-          (["failed", "interrupted"].includes(scan.state) ||
-            Boolean(scan.last_error && scan.state === "complete")) && (
-            <div>
-              <a href="#/library-scans">Retry from Library scans</a>. The folder remains active.
-            </div>
-          )}
       </>
     );
   }
@@ -421,35 +417,37 @@ export function LibraryFolders({
       )}
       {!control.loading && control.data?.reason && <p role="status">{control.data.reason}</p>}
       <div className="subcard-stack">
-        <Subcard
-          title="Primary library"
-          actions={
-            <Button
-              variant="secondary"
-              width="medium"
-              disabled={busy || !available}
-              onClick={() => setDialog("primary")}
-            >
-              Change
-            </Button>
-          }
-        >
+        <Subcard title="Primary library">
           <div className="library-primary-selection">
-            <p className="library-folder-path">
-              {primaryPath ?? (primary ? libraryFolder(primary) : "No primary folder selected.")}
-            </p>
-            {primaryPath !== undefined ? (
-              <>
-                <Badge tone="warning">
-                  {applying ? "Saved, not yet active" : "Pending update"}
-                </Badge>
-                {primary && primaryPath !== libraryFolder(primary) && (
-                  <p className="muted">Current folder: {libraryFolder(primary)}</p>
-                )}
-              </>
-            ) : primary ? (
-              folderStatus(primary)
-            ) : null}
+            <div className="library-primary-path">
+              <p className="library-folder-path">
+                {primaryPath ?? (primary ? libraryFolder(primary) : "No primary folder selected.")}
+              </p>
+              <div className="library-primary-actions">
+                <div className="library-folder-status-pills">
+                  {primaryPath !== undefined ? (
+                    <IconBadge
+                      tone="warning"
+                      label={applying ? "Saved, not yet active" : "Pending update"}
+                    >
+                      <Icon name={applying ? "clock" : "edit"} />
+                    </IconBadge>
+                  ) : primary ? (
+                    folderStatus(primary)
+                  ) : null}
+                </div>
+                <HeaderIconAction
+                  label="Edit primary folder"
+                  disabled={busy || !available}
+                  onClick={() => setDialog("primary")}
+                >
+                  <Icon name="edit" />
+                </HeaderIconAction>
+              </div>
+            </div>
+            {primaryPath !== undefined && primary && primaryPath !== libraryFolder(primary) && (
+              <p className="muted">Current folder: {libraryFolder(primary)}</p>
+            )}
           </div>
           {legacyChange && !legacyChange.backup && (
             <LibraryFolderChange
@@ -464,18 +462,26 @@ export function LibraryFolders({
         </Subcard>
         <Subcard title="Backup libraries">
           {backups.length || additions.length ? (
-            <CompactTable label="Backup folders" columns={["Location", "Status", "Action"]}>
+            <CompactTable
+              label="Backup folders"
+              columns={["Location", "Status", "Action"]}
+              className="library-backup-table"
+            >
               {backups.map((location) => (
                 <tr key={location.id}>
                   <td>
                     <span className="library-folder-path">{libraryFolder(location)}</span>
                   </td>
                   <td>
-                    {removed.includes(location.id) ? (
-                      <Badge tone="warning">Pending removal</Badge>
-                    ) : (
-                      folderStatus(location)
-                    )}
+                    <div className="library-folder-status-pills">
+                      {removed.includes(location.id) ? (
+                        <IconBadge label="Pending removal" tone="warning">
+                          <Icon name="close" />
+                        </IconBadge>
+                      ) : (
+                        folderStatus(location)
+                      )}
+                    </div>
                   </td>
                   <td>
                     {removeButton(
@@ -506,7 +512,11 @@ export function LibraryFolders({
                       <span className="library-folder-path">{addition}</span>
                     </td>
                     <td>
-                      <Badge>{applying ? "Saved, not yet active" : "Pending addition"}</Badge>
+                      <div className="library-folder-status-pills">
+                        <IconBadge label={applying ? "Saved, not yet active" : "Pending addition"}>
+                          <Icon name={applying ? "clock" : "plus"} />
+                        </IconBadge>
+                      </div>
                     </td>
                     <td>
                       {removeButton(
@@ -553,46 +563,53 @@ export function LibraryFolders({
           )}
         </Subcard>
       </div>
+      <p className="muted">
+        <a href="#/library-scans">View Library scans</a> for scan progress, results, and errors. No
+        media is moved or deleted.
+      </p>
       {dirty && preview && (
         <>
           {preview.scan_only_paths.length > 0 && (
             <p>Network folders are scan only. Domus does not write files there.</p>
           )}
-          {preview.confirmation_paths.length > 0 && (
+          {preview.confirmations.length > 0 && (
             <div className="library-folder-confirmation">
-              <p>
-                Confirm that these folders are separate and are not alternate paths to the same
-                folder.
-              </p>
+              <p>Confirm only these folder relationships. Domus cannot prove their separation.</p>
               <ul>
-                {preview.confirmation_paths.map((path) => (
-                  <li key={path} className="library-folder-path">
-                    {path}
+                {preview.confirmations.map((pair) => (
+                  <li key={`${pair.left.root_id}:${pair.right.root_id}`}>
+                    <span className="library-folder-path">{pair.left.path}</span>
+                    {" and "}
+                    <span className="library-folder-path">{pair.right.path}</span>
+                    <p className="muted">{pair.reason}</p>
                   </li>
                 ))}
               </ul>
               <Check checked={confirmed} onChange={setConfirmed} disabled={busy}>
-                I confirm that these folders are separate.
+                I confirm that each listed pair is separate and does not expose the same files.
               </Check>
             </div>
           )}
         </>
       )}
       {dirty && !preview && !applying && !uncertain && !command.busy && (
-        <p role="status">Open Change and select Update to validate these changes again.</p>
+        <p role="status">Select Edit primary folder and Update to validate these changes again.</p>
       )}
-      <p className="muted">
-        Save waits for unfinished work, then restarts the API and worker together. Only new or
-        changed folders are scanned. No media is moved or deleted.
-      </p>
       <SettingsSaveButton
         type="button"
+        onCancel={() => void command.run(cancelChanges)}
+        cancelDisabled={busy || !dirty}
+        description={
+          dirty && preview && !applying && !uncertain
+            ? "Save waits for unfinished work, then restarts the API and worker together."
+            : undefined
+        }
         disabled={
           busy ||
           !available ||
           !dirty ||
           !preview ||
-          Boolean(preview.confirmation_paths.length && !confirmed)
+          Boolean(preview.confirmations.length && !confirmed)
         }
         busy={command.busy}
         onClick={() => void command.run(save)}

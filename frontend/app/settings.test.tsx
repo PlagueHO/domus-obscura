@@ -115,11 +115,14 @@ describe("system library settings", () => {
       expect(markup).toContain("E:\\Music");
       expect(markup).toContain('aria-label="Backup folders"');
       expect(markup).toContain('aria-label="Remove E:\\Music" title="Remove E:\\Music"');
+      expect(markup).toContain('aria-label="Edit primary folder" title="Edit primary folder"');
+      expect(markup).toContain("Cancel changes</button>");
       expect(markup.match(/>Save<\/button>/g)).toHaveLength(1);
       expect(markup.indexOf("</table>")).toBeLessThan(markup.indexOf("Add backup</button>"));
       expect(markup).not.toContain("Check backup changes");
       expect(markup).not.toContain("Restart and apply");
-      expect(markup).toContain("Only new or changed folders are scanned.");
+      expect(markup).not.toContain("Save waits for unfinished work");
+      expect(markup).toContain("View Library scans");
     });
 
     it.each([

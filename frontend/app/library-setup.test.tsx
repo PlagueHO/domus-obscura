@@ -82,6 +82,28 @@ describe("library setup", () => {
     expect(markup).toContain("Stop the API and workers");
   });
 
+  it("keeps automatic scan failures distinct from current coverage in scan details", () => {
+    const markup = renderToStaticMarkup(
+      <LibraryFolderList
+        locations={[
+          {
+            ...primary,
+            coverage: "scanning",
+            automatic_scan: {
+              location_id: primary.id,
+              state: "complete",
+              last_error: "The automatic scan stopped.",
+            },
+          },
+        ]}
+      />,
+    );
+    expect(markup).toContain("Automatic scan: Needs attention");
+    expect(markup).toContain("The automatic scan stopped.");
+    expect(markup).toContain("Scan in progress");
+    expect(markup).toContain("The folder remains active.");
+  });
+
   it("requires a verified primary and output policy, not provider accounts or a backup", () => {
     expect(needsLibrarySetup(setup)).toBe(false);
     expect(needsLibrarySetup({ ...setup, primary_id: null })).toBe(true);

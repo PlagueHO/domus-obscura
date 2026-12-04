@@ -292,12 +292,91 @@ pub(crate) struct Credentials {
     pub(crate) password: String,
 }
 
+impl Credentials {
+    fn clear_password(&mut self) {
+        std::mem::take(&mut self.password).into_bytes().fill(0);
+    }
+}
+
+impl Drop for Credentials {
+    fn drop(&mut self) {
+        self.clear_password();
+    }
+}
+
 pub(crate) fn read_credentials(source: &StoreSource, path: &Path) -> Result<Credentials> {
+    resolve_credentials(source, path).map(|(_, credentials)| credentials)
+}
+
+/// Each new client resolves saved settings once. The returned immutable file
+/// reference pins reconnects for that client's existing work to the same account.
+pub(crate) fn resolve_credentials(
+    source: &StoreSource,
+    path: &Path,
+) -> Result<(PathBuf, Credentials)> {
+    if path.as_os_str().is_empty() {
+        let saved = source
+            .open(StoreOpenMode::ReadCurrent)?
+            .saved_soulseek_account()?
+            .ok_or_else(|| {
+                Error::Conflict("Save a Soulseek account in Settings before connecting.".into())
+            })?;
+        let path = source.soulseek_account_path()?.join(saved.file_name());
+        return Ok((path, read_saved_credentials(source, &saved)?));
+    }
+    if source
+        .soulseek_account_path()
+        .is_ok_and(|root| path.parent() == Some(root))
+        && let Some(id) = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix(".domus-soulseek-"))
+            .and_then(|name| name.strip_suffix(".credentials.json"))
+            .and_then(|id| id.parse::<i64>().ok())
+    {
+        let saved = source
+            .open(StoreOpenMode::ReadCurrent)?
+            .saved_soulseek_account_version(id)?;
+        if path.file_name() != Some(std::ffi::OsStr::new(&saved.file_name())) {
+            return Err(Error::InvalidInput(
+                "Invalid saved account file reference.".into(),
+            ));
+        }
+        return Ok((path.to_owned(), read_saved_credentials(source, &saved)?));
+    }
     let mut bytes = source.read_input(path, 4096, true)?;
-    let parsed = serde_json::from_slice::<Credentials>(&bytes);
+    let parsed = parse_credentials(&bytes);
     bytes.fill(0);
-    let credentials =
-        parsed.map_err(|_| Error::InvalidInput("invalid Soulseek credentials file".into()))?;
+    Ok((path.to_owned(), parsed?))
+}
+
+pub(crate) fn read_saved_credentials(
+    source: &StoreSource,
+    saved: &super::store::SavedSoulseekAccount,
+) -> Result<Credentials> {
+    let directory = source.soulseek_account_directory()?;
+    let file = directory.open_file(std::ffi::OsStr::new(&saved.file_name()))?;
+    super::permissions::FilePermissions::current()?.check(&file, true)?;
+    if super::filesystem::native_file_identity(&file)? != saved.identity {
+        return Err(Error::Conflict("The saved Soulseek account file was replaced. Preserve the private files and restore the approved file before continuing.".into()));
+    }
+    let mut bytes = Vec::new();
+    let read = std::io::Read::read_to_end(&mut std::io::Read::take(file, 4097), &mut bytes);
+    let parsed = read.map_err(Error::from).and_then(|_| {
+        if bytes.len() > 4096 {
+            return Err(Error::InvalidInput(
+                "Soulseek account file is too large.".into(),
+            ));
+        }
+        parse_credentials(&bytes)
+    });
+    bytes.fill(0);
+    parsed
+}
+
+fn parse_credentials(bytes: &[u8]) -> Result<Credentials> {
+    let credentials = serde_json::from_slice::<Credentials>(bytes)
+        .map_err(|_| Error::InvalidInput("invalid Soulseek credentials file".into()))?;
     super::soulseek::validate_credentials(&credentials.username, &credentials.password)?;
     Ok(credentials)
 }
@@ -355,11 +434,16 @@ impl SearchConfiguration {
             .services
             .require(Capability::Acquisition, "soulseek")?;
         Self::inputs(&config, folder_query)?;
+        let protected = [path, config.credentials_file.as_path()];
+        let protected = protected
+            .into_iter()
+            .filter(|path| !path.as_os_str().is_empty())
+            .collect::<Vec<_>>();
         let selected = super::services::load_cli_source_store(
             selected_host,
             host,
             &config.database,
-            &[path, &config.credentials_file],
+            &protected,
         )?;
         let cache = selected.cache();
         config.database = selected.database_path().to_owned();
@@ -379,7 +463,8 @@ impl SearchConfiguration {
             || config.server.port() == 0
             || !public_peer_ip(*config.server.ip())
             || !config.database.is_absolute()
-            || !config.credentials_file.is_absolute()
+            || (!config.credentials_file.as_os_str().is_empty()
+                && !config.credentials_file.is_absolute())
             || config.folder.is_some() != folder_query
         {
             return Err(Error::InvalidInput("source reads need absolute local files, a public server, plaintext-login acknowledgement and the correct query selection".into()));
@@ -400,7 +485,7 @@ impl SearchConfiguration {
     }
 
     fn validate(
-        config: Self,
+        mut config: Self,
         protected: &[&Path],
         folder_query: bool,
         cache: Option<std::sync::Arc<dyn crate::application::services::cache::Cache>>,
@@ -409,7 +494,9 @@ impl SearchConfiguration {
         let query = Self::inputs(&config, folder_query)?;
         let store = database.open(StoreOpenMode::ReadCurrent)?;
         let mut files = protected.to_vec();
-        files.push(&config.credentials_file);
+        if !config.credentials_file.as_os_str().is_empty() {
+            files.push(&config.credentials_file);
+        }
         protect_files(&store, &files)?;
         let cached = if let Some(cache) = cache {
             drop(store);
@@ -430,7 +517,8 @@ impl SearchConfiguration {
             )
         })?;
         let edition = query.parse_release(&cache.body)?;
-        let credentials = read_credentials(database, &config.credentials_file)?;
+        let (path, credentials) = resolve_credentials(database, &config.credentials_file)?;
+        config.credentials_file = path;
         Ok((config, edition, credentials))
     }
 }
@@ -730,19 +818,25 @@ struct ValidatedWorker {
 impl ValidatedWorker {
     fn read(path: &Path, host: &Path, snapshot: bool) -> Result<Self> {
         let selected_host = super::services::read_host(host)?;
-        let configuration: Configuration =
+        let mut configuration: Configuration =
             serde_json::from_slice(&selected_host.read_input(path, 16384)?)
                 .map_err(|_| Error::InvalidInput("invalid worker configuration".into()))?;
         Self::inputs(&configuration)?;
+        let protected = [path, configuration.credentials_file.as_path()];
+        let protected = protected
+            .into_iter()
+            .filter(|path| !path.as_os_str().is_empty())
+            .collect::<Vec<_>>();
         let selected = super::services::load_cli_source_store(
             selected_host,
             host,
             &configuration.database,
-            &[path, &configuration.credentials_file],
+            &protected,
         )?;
         let cache = selected.cache();
         let source = selected.source();
-        let credentials = read_credentials(&source, &configuration.credentials_file)?;
+        let (path, credentials) = resolve_credentials(&source, &configuration.credentials_file)?;
+        configuration.credentials_file = path;
         drop(selected);
         let mut store = source.open(if snapshot {
             StoreOpenMode::Snapshot
@@ -770,7 +864,10 @@ impl ValidatedWorker {
                 "worker needs positive job/plan IDs, a public server address and explicit plaintext-login acknowledgement".into(),
             ));
         }
-        for file in [&configuration.database, &configuration.credentials_file] {
+        let credentials = &configuration.credentials_file;
+        for file in std::iter::once(&configuration.database)
+            .chain((!credentials.as_os_str().is_empty()).then_some(credentials))
+        {
             if !file.is_absolute() {
                 return Err(Error::InvalidInput(
                     "worker file references must be absolute".into(),
@@ -1013,7 +1110,7 @@ impl PreparedWorker {
             self.normalize_only = true;
         }
         let run = if self.normalize_only {
-            self.credentials.password.clear();
+            self.credentials.clear_password();
             let cover = self
                 .store
                 .approved_artwork(self.claim.job(), self.claim.plan_version())?;
@@ -1027,7 +1124,7 @@ impl PreparedWorker {
             self.store.reconciliation_files(&self.claim)?;
             self.store.job_work_boundary(&self.claim)?;
             let account = self.credentials.username.clone();
-            self.credentials.password.clear();
+            self.credentials.clear_password();
             let mut budget = super::soulseek::ReconnectBudget::default();
             loop {
                 self.store.renew_claim(&self.claim, 300)?;
@@ -1040,7 +1137,7 @@ impl PreparedWorker {
                 self.store.submission_approval(&self.claim)?;
                 let result = (|| {
                     protect_files(&self.store, &[&self.credentials_file])?;
-                    let mut credentials =
+                    let credentials =
                         read_credentials(&self.store.source(), &self.credentials_file)?;
                     if credentials.username != account {
                         return Err(Error::Conflict(
@@ -1049,7 +1146,6 @@ impl PreparedWorker {
                     }
                     let connected =
                         login(self.server, &credentials.username, &credentials.password);
-                    credentials.password.clear();
                     drop(credentials);
                     let session = connected?;
                     let mut provider = super::services::SoulseekAcquisition {
@@ -1146,7 +1242,8 @@ impl LocalAcquisition {
         services.validate_builtins()?;
         services.require(Capability::Acquisition, "soulseek")?;
         if !self.staging_root.is_absolute()
-            || !self.credentials_file.is_absolute()
+            || (!self.credentials_file.as_os_str().is_empty()
+                && !self.credentials_file.is_absolute())
             || !self.acknowledge_plaintext_login
             || self.server.port() == 0
             || !public_peer_ip(*self.server.ip())
@@ -1155,7 +1252,9 @@ impl LocalAcquisition {
                 "local acquisition needs absolute staging/credential paths, a public server and explicit plaintext-login acknowledgement".into(),
             ));
         }
-        protect_files(store, &[&self.credentials_file])?;
+        if !self.credentials_file.as_os_str().is_empty() {
+            protect_files(store, &[&self.credentials_file])?;
+        }
         let (canonical, root) = store.open_candidate_root(&self.staging_root, "staging")?;
         root.require_local()?;
         store.check_native_root(
@@ -1306,11 +1405,18 @@ impl LocalAcquisition {
                 "new-only publication needs explicit acknowledgement".into(),
             ));
         }
-        let configuration = Configuration {
+        let mut configuration = Configuration {
             services,
             database: database.path().to_owned(),
             staging_root: self.staging_root.clone(),
-            credentials_file: self.credentials_file.clone(),
+            credentials_file: execution
+                .shared_account
+                .as_ref()
+                .filter(|_| self.credentials_file.as_os_str().is_empty())
+                .map_or_else(
+                    || self.credentials_file.clone(),
+                    |account| account.credentials_file().to_owned(),
+                ),
             server: self.server,
             job_id,
             plan_version,
@@ -1321,8 +1427,11 @@ impl LocalAcquisition {
         };
         ValidatedWorker::inputs(&configuration)?;
         let store = database.open(StoreOpenMode::Current)?;
-        protect_files(&store, &[&configuration.credentials_file])?;
-        let credentials = read_credentials(database, &configuration.credentials_file)?;
+        if !configuration.credentials_file.as_os_str().is_empty() {
+            protect_files(&store, &[&configuration.credentials_file])?;
+        }
+        let (path, credentials) = resolve_credentials(database, &configuration.credentials_file)?;
+        configuration.credentials_file = path;
         let mut validated = ValidatedWorker::from_store(configuration, credentials, false, store)?;
         if let Some(stop) = execution.stop {
             validated.store = validated.store.with_worker_stop(stop);

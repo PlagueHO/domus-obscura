@@ -124,16 +124,17 @@ Unix control socket and verify that its owner has stopped before explicit cleanu
 Never delete stable application lock files.
 
 Stop all state users before operator edits to host JSON. Other host settings
-remain operator-managed. Confirmed library folder and Soulseek account changes
-in Settings are narrow exceptions. They require the native supervisor.
+remain operator-managed. Confirmed library folder changes in Settings are a
+narrow exception and require the native supervisor. Account saves use private
+application settings, not host JSON or supervisor activation.
 System policy commands remain gated by the current read-only flag.
 Use the [operator maintenance boundary](operator-guide.md#stop-and-exclude-all-state-users)
 for migrations, backups, recovery, and external configuration changes.
 
 ### Configure library folders in Settings
 
-Open **System settings > Library folders**. Select **Change…** under **Primary
-library** or **Add backup** below the backup table. Both actions open the same
+Open **System settings > Library folders**. Select the **Edit primary folder**
+icon beside the primary path or **Add backup** below the backup table. Both actions open the same
 location dialog. A first primary and backups can be saved in the same draft.
 Select **Browse…** to choose a local drive and navigate directories.
 You can also enter an existing absolute folder path on the application host.
@@ -172,6 +173,8 @@ Repeat to add several folders. **Remove** marks a configured backup for removal;
 from the draft. Confirm any exact storage relationships that Domus cannot verify.
 Known overlaps and duplicates always fail.
 
+Select **Cancel changes** to discard an unsaved draft and restore the saved folders.
+This action does not change saved activation or uncertain Save recovery.
 Select the footer **Save** once for all primary and backup changes. The native supervisor
 observes this durable approval even when the browser closes. It waits for
 unfinished work, closes new-work admission at idle, rechecks the approved
@@ -208,6 +211,18 @@ Startup can finish only the exact published, approved activation.
 This flow requires the native application supervisor. Paired media, Docker and
 installed services require their separate operator procedure. You can still
 register an eligible folder that the operator already selected on the host.
+
+### Configure the Soulseek account in Settings
+
+Open **System settings > Acquisition**. The account form shows the saved username
+and a fixed mask when a password is configured. The mask is not the stored password.
+Leave Password untouched to retain it, or enter a replacement. **Save account**
+stores the account immediately and leaves both fields visible. There is no
+separate apply or restart action. New clients resolve current saved settings at
+construction. Existing clients pin their immutable credential file for ongoing
+work and reconnects. Saving never cancels work, signs in, tests a connection,
+enables acquisition, or enables sharing. Explicit operator account-file
+references still take precedence over application-managed account settings.
 
 ## Separate Docker persistent state
 

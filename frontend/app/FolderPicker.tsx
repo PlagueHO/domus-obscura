@@ -5,7 +5,7 @@ import type { HostFolderEntry } from "../src/generated/HostFolderEntry";
 import type { HostFolderPage } from "../src/generated/HostFolderPage";
 import { request } from "./api";
 import { useCommand, useResource } from "./hooks";
-import { Alert, Button } from "./components/ui";
+import { Alert, Button, DialogFooter, DialogHeader } from "./components/ui";
 
 const maximumEntries = 2048;
 
@@ -131,11 +131,14 @@ export function FolderPicker({
   };
 
   useEffect(() => {
+    const opener = document.activeElement;
+    const modal = dialog.current;
     mounted.current = true;
-    dialog.current?.showModal();
+    modal?.showModal();
     return () => {
       mounted.current = false;
-      dialog.current?.close();
+      modal?.close();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
       void release().catch((error: unknown) =>
         console.error("Could not close the host folder listing.", error),
       );
@@ -153,18 +156,22 @@ export function FolderPicker({
       ref={dialog}
       className="folder-picker"
       aria-labelledby="folder-picker-title"
+      aria-describedby="folder-picker-instruction"
       onCancel={(event) => {
+        if (event.target !== event.currentTarget) return;
         event.preventDefault();
+        event.stopPropagation();
         if (!command.busy) close();
       }}
     >
-      <header className="design-card-header">
-        <h2 id="folder-picker-title">Choose a folder</h2>
-        <Button variant="secondary" disabled={command.busy} onClick={close}>
-          Close
-        </Button>
-      </header>
-      <p>Browse folders on the application host, not on this browser's computer.</p>
+      <DialogHeader
+        titleId="folder-picker-title"
+        title="Choose a folder"
+        descriptionId="folder-picker-instruction"
+      >
+        Browse folders on the application host, not on this browser's computer. Selection does not
+        register a library or change media.
+      </DialogHeader>
       <details open={!page} className="folder-picker-input">
         <summary>Local drives and network shares</summary>
         <label>
@@ -284,28 +291,32 @@ export function FolderPicker({
           {page.next_cursor && page.entries.length > maximumEntries - 128 && (
             <p role="status">The list limit is reached. Enter a child folder path to continue.</p>
           )}
-          <footer className="folder-picker-footer">
-            <p>Use this folder as the path to check. No registration or media change occurs.</p>
-            <Button
-              disabled={command.busy}
-              onClick={() =>
-                void command.run(async () => {
-                  setPage(undefined);
-                  await release();
-                  const checked = await request<HostFolderPage>("/api/system/folders/browse", {
-                    body: { path: page.path, expected_identity: page.identity, cursor: null },
-                  });
-                  cursor.current = checked.next_cursor;
-                  await release();
-                  onSelect(checked.path);
-                })
-              }
-            >
-              Use this folder
-            </Button>
-          </footer>
         </>
       )}
+      <DialogFooter>
+        <Button variant="secondary" disabled={command.busy} onClick={close}>
+          Cancel
+        </Button>
+        {page && !command.error && (
+          <Button
+            disabled={command.busy}
+            onClick={() =>
+              void command.run(async () => {
+                setPage(undefined);
+                await release();
+                const checked = await request<HostFolderPage>("/api/system/folders/browse", {
+                  body: { path: page.path, expected_identity: page.identity, cursor: null },
+                });
+                cursor.current = checked.next_cursor;
+                await release();
+                onSelect(checked.path);
+              })
+            }
+          >
+            Use this folder
+          </Button>
+        )}
+      </DialogFooter>
     </dialog>
   );
 }

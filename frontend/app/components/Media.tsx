@@ -26,6 +26,10 @@ export type IconName =
   | "refresh"
   | "agent"
   | "folder"
+  | "edit"
+  | "eye"
+  | "warning"
+  | "clock"
   | "plus";
 
 export function Icon({ name }: { name: IconName }) {
@@ -46,6 +50,10 @@ export function Icon({ name }: { name: IconName }) {
     refresh: "M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7",
     folder: "M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6Z",
     plus: "M12 5v14M5 12h14",
+    edit: "m16 3 5 5L8 21H3v-5L16 3Zm-3 3 5 5",
+    eye: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Zm13 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
+    warning: "m12 3 10 18H2L12 3Zm0 6v5m0 3v1",
+    clock: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM12 6v6l4 2",
     agent: "m9 3 2 6 6 2-6 2-2 6-2-6-6-2 6-2 2-6m10 11 1 3 3 1-3 1-1 3-1-3-3-1 3-1 1-3",
   };
   return (
