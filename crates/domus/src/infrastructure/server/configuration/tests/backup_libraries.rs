@@ -4,6 +4,7 @@ use crate::infrastructure::server::configuration::{
     BackupLibrariesDraft, SaveBackupLibraries, SelectPrimaryLibrary,
 };
 use crate::infrastructure::store::StoreOpenMode;
+use std::collections::BTreeSet;
 
 fn primary(source: ConfigurationService, path: &Path) -> TestResult<ConfigurationService> {
     let preview = source.inspect_primary_library(path.to_str().ok_or("path")?, false)?;
@@ -126,11 +127,15 @@ fn backup_library_batch_retains_media_history_and_restores_retired_identity() ->
         .map(|location| location.id)
         .collect();
     drop(store);
-    let id = save(
-        &source,
-        selection(&source, keep, &[first.path()])?,
-        "restore-one",
-    )?;
+    let restored = selection(&source, keep, &[first.path()])?;
+    let preview = source.inspect_backup_libraries(restored)?;
+    assert!(preview.confirmations.is_empty());
+    let id = source.save_backup_libraries(SaveBackupLibraries {
+        request_id: "restore-one".into(),
+        draft: preview.draft,
+        review_token: preview.review_token,
+        confirm_separation: false,
+    })?;
     assert_eq!(source.begin_idle_backup_change()?, Some(id));
     let source = source.activate_stopped_primary(id)?;
     let store = source.open_store(StoreOpenMode::ReadCurrent)?;
@@ -466,7 +471,22 @@ fn backup_library_batch_rejects_stale_duplicate_overlap_and_missing_confirmation
             .is_err()
     );
     let preview = source.inspect_backup_libraries(selection(&source, vec![], &[backup.path()])?)?;
-    assert!(!preview.confirmation_paths.is_empty());
+    assert!(!preview.confirmations.is_empty());
+    let pairs: BTreeSet<_> = preview
+        .confirmations
+        .iter()
+        .map(|pair| {
+            assert!(pair.left.root_id < pair.right.root_id);
+            assert!(pair.reason.contains("different storage mappings"));
+            assert!(
+                Path::new(&pair.left.path) == backup.path()
+                    || Path::new(&pair.right.path) == backup.path()
+            );
+            assert!(pair.left.binding_revision > 0 && pair.right.binding_revision > 0);
+            (&pair.left.root_id, &pair.right.root_id)
+        })
+        .collect();
+    assert_eq!(pairs.len(), preview.confirmations.len());
     assert!(
         source
             .save_backup_libraries(SaveBackupLibraries {
@@ -493,6 +513,35 @@ fn backup_library_batch_rejects_stale_duplicate_overlap_and_missing_confirmation
             )?)
             .is_err()
     );
+    Ok(())
+}
+
+#[test]
+fn backup_library_review_deduplicates_pairs_without_requesting_unaffected_assurances() -> TestResult
+{
+    let fixture = Fixture::new(false)?;
+    let media = crate::infrastructure::permissions::private_test_directory()?;
+    let first = crate::infrastructure::permissions::private_test_directory()?;
+    let second = crate::infrastructure::permissions::private_test_directory()?;
+    let source = primary(fixture.source, media.path())?;
+    let preview = source.inspect_backup_libraries(selection(
+        &source,
+        vec![],
+        &[first.path(), second.path()],
+    )?)?;
+    let additions = BTreeSet::from([first.path(), second.path()]);
+    let mut keys = BTreeSet::new();
+    let mut between_additions = 0;
+    for pair in &preview.confirmations {
+        assert!(keys.insert((&pair.left.root_id, &pair.right.root_id)));
+        let left = additions.contains(Path::new(&pair.left.path));
+        let right = additions.contains(Path::new(&pair.right.path));
+        assert!(left || right);
+        if left && right {
+            between_additions += 1;
+        }
+    }
+    assert_eq!(between_additions, 1);
     Ok(())
 }
 

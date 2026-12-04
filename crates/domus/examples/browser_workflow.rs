@@ -720,8 +720,9 @@ impl Fixture {
                                 .into(),
                         ),
                         configured: false,
-                        active_revision: "generated-browser-fixture".into(),
-                        pending_change_id: None,
+                        username: None,
+                        revision: "generated-browser-fixture".into(),
+                        request_token: None,
                     },
                 );
             }

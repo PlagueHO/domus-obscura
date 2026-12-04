@@ -1,9 +1,8 @@
-use super::publication::PreparedConfigurationActivation;
-use super::{ConfigurationService, MAXIMUM, digest};
-use crate::domain::sharing::ShareAccess;
+use super::{ConfigurationService, digest};
 use crate::infrastructure::filesystem::{native_file_identity, sync_directory};
 use crate::infrastructure::permissions::FilePermissions;
-use crate::infrastructure::store::{SoulseekAccountChange, Store, StoreOpenMode};
+use crate::infrastructure::store::{SavedSoulseekAccount, Store, StoreOpenMode};
+use crate::infrastructure::worker::read_saved_credentials;
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -15,19 +14,22 @@ pub(super) struct SoulseekAccountSelection {
     pub(super) credentials_file: PathBuf,
 }
 
-/// Write-only input. It cannot be formatted or serialized into a response.
+/// Passwords are write-only. None retains the password from the reviewed version.
 #[derive(Deserialize, ts_rs::TS)]
 #[serde(deny_unknown_fields)]
 pub struct SaveSoulseekAccount {
     pub expected_revision: String,
+    pub request_token: String,
     pub username: String,
-    pub password: String,
+    pub password: Option<String>,
 }
 
 impl Drop for SaveSoulseekAccount {
     fn drop(&mut self) {
         std::mem::take(&mut self.username).into_bytes().fill(0);
-        std::mem::take(&mut self.password).into_bytes().fill(0);
+        if let Some(password) = self.password.take() {
+            password.into_bytes().fill(0);
+        }
     }
 }
 
@@ -36,91 +38,132 @@ pub struct SoulseekAccountStatus {
     pub available: bool,
     pub reason: Option<String>,
     pub configured: bool,
-    pub active_revision: String,
-    pub pending_change_id: Option<i64>,
-}
-
-fn file_name(id: i64) -> Result<String> {
-    if id <= 0 {
-        return Err(Error::InvalidInput(
-            "Account change ID must be positive.".into(),
-        ));
-    }
-    Ok(format!(".domus-soulseek-{id}.credentials.json"))
+    pub username: Option<String>,
+    pub revision: String,
+    pub request_token: Option<String>,
 }
 
 impl ConfigurationService {
-    fn require_offline_soulseek_account(&self) -> Result<()> {
-        let worker = self.active.production_worker.as_ref();
-        if self.active.local_acquisition.is_some()
-            || worker.is_some_and(|worker| worker.acquisition.is_some())
-            || worker
-                .and_then(|worker| worker.sharing.as_ref())
-                .is_some_and(|sharing| {
-                    sharing.account.is_some()
-                        || sharing.listen.is_some()
-                        || sharing.policy.access != ShareAccess::None
-                })
-        {
-            return Err(Error::Conflict(
-                "Soulseek acquisition or sharing is configured. Stop and disable those services through the operator procedure before changing this account. Saving an account must not cause a login.".into(),
-            ));
-        }
-        Ok(())
+    fn soulseek_account_revision(&self, account: Option<&SavedSoulseekAccount>) -> String {
+        digest(
+            format!(
+                "{}:{}:{}",
+                self.active_revision(),
+                account.map_or(0, |account| account.id),
+                account.map_or("", |account| account.identity.as_str()),
+            )
+            .as_bytes(),
+        )
     }
 
-    /// Passive status does not read credentials or make a network request.
+    /// Reads only local saved settings. It never logs in or reports connection evidence.
     pub(crate) fn soulseek_account_status(&self) -> Result<SoulseekAccountStatus> {
-        let (_, bytes) = self.read_file(&self.directory()?)?;
         let reason = self
             .require_editable()
-            .and_then(|()| self.require_revision(self.active_revision(), &bytes))
-            .and_then(|()| self.require_offline_soulseek_account())
+            .and_then(|()| {
+                self.require_revision(
+                    self.active_revision(),
+                    &self.read_file(&self.directory()?)?.1,
+                )
+            })
             .err()
             .map(|error| error.to_string());
+        let store = self.open_store(StoreOpenMode::ReadCurrent)?;
+        let account = store.saved_soulseek_account()?;
+        let username = account
+            .as_ref()
+            .map(|account| {
+                let mut credentials = read_saved_credentials(&store.source(), account)?;
+                Ok::<_, Error>(std::mem::take(&mut credentials.username))
+            })
+            .transpose()?;
         Ok(SoulseekAccountStatus {
             available: reason.is_none(),
             reason,
-            configured: self.active.soulseek_account.is_some()
-                || self.active.local_acquisition.is_some()
-                || self
-                    .active
-                    .production_worker
-                    .as_ref()
-                    .is_some_and(|worker| {
-                        worker.acquisition.is_some()
-                            || worker
-                                .sharing
-                                .as_ref()
-                                .is_some_and(|sharing| sharing.account.is_some())
-                    }),
-            active_revision: self.active_revision().into(),
-            pending_change_id: self
-                .open_store(StoreOpenMode::ReadCurrent)?
-                .pending_soulseek_account_change()?,
+            configured: account.is_some(),
+            username,
+            revision: self.soulseek_account_revision(account.as_ref()),
+            request_token: account.and_then(|account| account.request_token),
         })
     }
 
+    /// Commits a new private account version without changing startup JSON,
+    /// stopping work, making a connection, or mutating an existing credential file.
     pub(crate) fn save_soulseek_account(
         &self,
         request: SaveSoulseekAccount,
-    ) -> Result<SoulseekAccountChange> {
+    ) -> Result<SoulseekAccountStatus> {
         self.require_editable()?;
-        self.require_offline_soulseek_account()?;
-        crate::infrastructure::soulseek::validate_credentials(
-            &request.username,
-            &request.password,
-        )?;
+        if request.request_token.len() != 32
+            || !request
+                .request_token
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err(Error::InvalidInput(
+                "Account save request ID must contain 32 hexadecimal characters.".into(),
+            ));
+        }
         let directory = self.directory()?;
-        let (_, saved) = self.read_file(&directory)?;
-        self.require_revision(self.active_revision(), &saved)?;
-        self.require_revision(&request.expected_revision, &saved)?;
+        self.require_revision(self.active_revision(), &self.read_file(&directory)?.1)?;
         FilePermissions::current()?.check(&directory.directory_file()?, true)?;
         let mut store = self.open_store(StoreOpenMode::Existing)?;
-        // Commit non-secret intent before creating an immutable file. Interrupted
-        // saves remain visible and can be cancelled without deleting evidence.
-        let id = store.reserve_soulseek_account(&request.expected_revision)?;
-        let saved = (|| {
+        let _writer = store.source().state_lock("soulseek-account-settings")?;
+        if let Some((id, revision, state, password_replaced)) =
+            store.soulseek_account_request(&request.request_token)?
+        {
+            if revision != request.expected_revision
+                || password_replaced != request.password.is_some()
+                || !matches!(state.as_str(), "approved" | "active")
+            {
+                return Err(Error::Conflict("This account save request did not complete or belongs to another review. Refresh settings before saving again.".into()));
+            }
+            let saved = store.saved_soulseek_account_version(id)?;
+            let credentials = read_saved_credentials(&store.source(), &saved)?;
+            let matches = request.username == credentials.username
+                && request
+                    .password
+                    .as_ref()
+                    .is_none_or(|password| password == &credentials.password);
+            if !matches {
+                return Err(Error::Conflict(
+                    "This request ID belongs to different account values.".into(),
+                ));
+            }
+            return self.soulseek_account_status();
+        }
+        let account = store.saved_soulseek_account()?;
+        if request.expected_revision != self.soulseek_account_revision(account.as_ref()) {
+            return Err(Error::Conflict(
+                "The saved account changed. Refresh settings before saving your changes.".into(),
+            ));
+        }
+        let retained = if request.password.is_none() {
+            account
+                .as_ref()
+                .map(|account| read_saved_credentials(&store.source(), account))
+                .transpose()?
+        } else {
+            None
+        };
+        let password = request
+            .password
+            .as_deref()
+            .or_else(|| {
+                retained
+                    .as_ref()
+                    .map(|credentials| credentials.password.as_str())
+            })
+            .ok_or_else(|| {
+                Error::InvalidInput("Enter a password for the first account save.".into())
+            })?;
+        crate::infrastructure::soulseek::validate_credentials(&request.username, password)?;
+        let id = store.reserve_soulseek_account_settings(
+            &request.expected_revision,
+            &request.request_token,
+            request.password.is_some(),
+        )?;
+        let result = (|| {
             use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
             use std::io::Write;
             #[derive(Serialize)]
@@ -130,7 +173,7 @@ impl ConfigurationService {
             }
             let mut bytes = serde_json::to_vec(&CredentialFile {
                 username: &request.username,
-                password: &request.password,
+                password,
             })?;
             let result = (|| {
                 let mut options = cap_std::fs::OpenOptions::new();
@@ -143,123 +186,51 @@ impl ConfigurationService {
                     use cap_std::fs::OpenOptionsExt;
                     options.mode(0o600);
                 }
-                let mut file = directory.open_with(file_name(id)?, &options)?.into_std();
+                let name = format!(".domus-soulseek-{id}.credentials.json");
+                let mut file = directory.open_with(name, &options)?.into_std();
                 FilePermissions::current()?.check(&file, true)?;
                 file.write_all(&bytes)?;
                 file.sync_all()?;
                 let identity = native_file_identity(&file)?;
                 sync_directory(&directory)?;
                 self.require_editable()?;
-                self.require_revision(&request.expected_revision, &self.read_file(&directory)?.1)?;
+                self.require_revision(self.active_revision(), &self.read_file(&directory)?.1)?;
+                if request.expected_revision
+                    != self.soulseek_account_revision(store.saved_soulseek_account()?.as_ref())
+                {
+                    return Err(Error::Conflict(
+                        "The account changed during Save. The previous account is unchanged."
+                            .into(),
+                    ));
+                }
                 store.approve_soulseek_account(id, &identity)
             })();
             bytes.fill(0);
             result
         })();
-        if saved.is_err() {
-            store.fail_soulseek_account(id,
-                "Account save failed. The current account is unchanged. Preserve private files and check host storage before trying again.")?;
+        if result.is_err() {
+            store.fail_preparing_soulseek_account(id)?;
         }
-        saved?;
-        store.soulseek_account_change(id)
+        result?;
+        self.soulseek_account_status()
     }
 
-    fn check_soulseek_account_file(&self, store: &Store, id: i64) -> Result<()> {
-        let name = file_name(id)?;
-        let file = self.directory()?.open_file(std::ffi::OsStr::new(&name))?;
-        FilePermissions::current()?.check(&file, true)?;
-        let (_, identity) = store.soulseek_account_intent(id)?;
-        if identity.as_deref() != Some(native_file_identity(&file)?.as_str()) {
-            return Err(Error::Conflict("The approved account file was replaced. Save a new account instead of changing retained files.".into()));
-        }
-        Ok(())
-    }
-
-    pub(super) fn prepare_soulseek_account(
-        &self,
-        id: i64,
-    ) -> Result<PreparedConfigurationActivation> {
-        self.require_editable()?;
-        self.require_offline_soulseek_account()?;
-        let directory = self.directory()?;
-        let (_, bytes) = self.read_file(&directory)?;
-        let mut store = self.open_store(StoreOpenMode::Existing)?;
-        let (expected, _) = store.soulseek_account_intent(id)?;
-        self.require_revision(&expected, &bytes)?;
-        self.require_revision(self.active_revision(), &bytes)?;
-        self.check_soulseek_account_file(&store, id)?;
-        let mut document: serde_json::Value = serde_json::from_slice(&bytes)?;
-        document["soulseek_account"] = serde_json::to_value(SoulseekAccountSelection {
-            change_id: id,
-            credentials_file: file_name(id)?.into(),
-        })?;
-        let mut candidate = serde_json::to_vec_pretty(&document)?;
-        candidate.push(b'\n');
-        if candidate.len() as u64 > MAXIMUM {
-            return Err(Error::InvalidInput(
-                "The host configuration exceeds 16 KiB.".into(),
-            ));
-        }
-        store.begin_soulseek_account(id, &digest(&candidate))?;
-        Ok(PreparedConfigurationActivation {
-            path: self.path.clone(),
-            bytes: candidate,
-            expected,
-            directory,
-            pending: format!(".domus-soulseek-{id}.pending"),
-        })
-    }
-
-    /// Only the supervisor may call this after draining API and worker. Failed
-    /// preparation restarts unchanged settings; uncertain publication stops.
-    pub(crate) fn activate_stopped_soulseek_account(self, id: i64) -> Result<Self> {
-        let prepared = match self.prepare_soulseek_account(id) {
-            Ok(prepared) => prepared,
-            Err(_) => {
-                self.open_store(StoreOpenMode::Existing)?.fail_soulseek_account(id,
-                    "Account activation failed before publication. No account reference was published by this operation.")?;
-                eprintln!(
-                    "Soulseek account activation rejected before publication. Check the saved result."
-                );
-                self.require_revision(
-                    self.active_revision(),
-                    &self.read_file(&self.directory()?)?.1,
-                )?;
-                return Ok(self);
-            }
-        };
-        let path = self.path.clone();
-        drop(self);
-        let candidate = match prepared.validate() {
-            Ok(candidate) => candidate,
-            Err(_) => {
-                let unchanged = Self::open(&path)?;
-                if unchanged.active_revision() != prepared.expected {
-                    return Err(Error::Conflict(
-                        "Host configuration changed during account validation. Keep all components stopped and preserve activation evidence for operator recovery.".into(),
-                    ));
-                }
-                unchanged.open_store(StoreOpenMode::Existing)?.fail_soulseek_account(id,
-                    "Account validation failed before publication. The saved host configuration is unchanged.")?;
-                eprintln!(
-                    "Soulseek account validation rejected before publication. Check the saved result."
-                );
-                return Ok(unchanged);
-            }
-        };
-        prepared.publish(&candidate)?;
-        candidate.activate_configured_soulseek_account(
-            &candidate.open_store(StoreOpenMode::Existing)?,
-        )?;
-        Ok(candidate)
-    }
-
-    /// Recovery completes only the published candidate revision and exact
-    /// retained file. Merely validating or reading host settings cannot activate it.
+    /// Retained startup references are recovered only against their exact
+    /// published configuration. New account saves never use this legacy path.
     pub(crate) fn activate_configured_soulseek_account(&self, store: &Store) -> Result<()> {
         if let Some(selection) = &self.active.soulseek_account {
             self.require_soulseek_account_reference(selection)?;
-            self.check_soulseek_account_file(store, selection.change_id)?;
+            let saved = store.soulseek_account_intent(selection.change_id)?.1;
+            let file = self.directory()?.open_file(std::ffi::OsStr::new(&format!(
+                ".domus-soulseek-{}.credentials.json",
+                selection.change_id
+            )))?;
+            FilePermissions::current()?.check(&file, true)?;
+            if saved.as_deref() != Some(native_file_identity(&file)?.as_str()) {
+                return Err(Error::Conflict(
+                    "The retained account file was replaced.".into(),
+                ));
+            }
             store.complete_soulseek_account(selection.change_id, self.active_revision())?;
         }
         Ok(())
@@ -268,10 +239,9 @@ impl ConfigurationService {
     pub(crate) fn require_configured_soulseek_account(&self, store: &Store) -> Result<()> {
         if let Some(selection) = &self.active.soulseek_account {
             self.require_soulseek_account_reference(selection)?;
-            self.check_soulseek_account_file(store, selection.change_id)?;
-            if store.soulseek_account_change(selection.change_id)?.state != "active" {
+            if store.soulseek_account_state(selection.change_id)? != "active" {
                 return Err(Error::Conflict(
-                    "Finish account activation through the API before starting the worker.".into(),
+                    "Recover the retained account activation before starting a worker.".into(),
                 ));
             }
         }
@@ -286,8 +256,11 @@ impl ConfigurationService {
             .path
             .parent()
             .ok_or(Error::Internal("configuration parent missing"))?
-            .join(file_name(selection.change_id)?);
-        if selection.credentials_file != expected {
+            .join(format!(
+                ".domus-soulseek-{}.credentials.json",
+                selection.change_id
+            ));
+        if selection.change_id <= 0 || selection.credentials_file != expected {
             return Err(Error::Conflict(
                 "The account file reference differs from its approval.".into(),
             ));

@@ -159,6 +159,21 @@ pub struct RootRevision {
     pub binding_revision: u64,
 }
 
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, ts_rs::TS)]
+pub struct RelationshipRoot {
+    pub root_id: String,
+    pub binding_revision: u64,
+    pub path: String,
+}
+
+/// One opaque pair from the frozen selection, never an overlap exemption.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, ts_rs::TS)]
+pub struct RelationshipConfirmation {
+    pub left: RelationshipRoot,
+    pub right: RelationshipRoot,
+    pub reason: String,
+}
+
 /// Trusted administrative input for one otherwise opaque relationship.
 /// A matching assurance never overrides a known overlap or changed binding.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -867,7 +882,10 @@ impl FilesystemClient {
         Ok(())
     }
 
-    pub(crate) fn required_relationship_confirmations(&self, root_id: &str) -> Result<Vec<String>> {
+    pub(crate) fn required_relationship_confirmations(
+        &self,
+        root_id: &str,
+    ) -> Result<Vec<RelationshipConfirmation>> {
         let selected = self
             .selection
             .roots
@@ -877,10 +895,27 @@ impl FilesystemClient {
         self.relationship_confirmations(selected)?
             .into_iter()
             .map(|other| {
-                Ok(self
-                    .root_path(&other.root_id, other.role)?
-                    .to_string_lossy()
-                    .into_owned())
+                let review_root = |root: &StorageRoot| -> Result<RelationshipRoot> {
+                    Ok(RelationshipRoot {
+                        root_id: root.root_id.clone(),
+                        binding_revision: root.binding_revision,
+                        path: self.root_path(&root.root_id, root.role)?.to_string_lossy().into_owned(),
+                    })
+                };
+                let (left, right) = if selected.root_id < other.root_id {
+                    (selected, other)
+                } else {
+                    (other, selected)
+                };
+                Ok(RelationshipConfirmation {
+                    left: review_root(left)?,
+                    right: review_root(right)?,
+                    reason: if selected.provider_scope != other.provider_scope {
+                        "These folders use different storage mappings. Domus cannot check whether those mappings expose the same files."
+                    } else {
+                        "A folder path crosses a filesystem boundary. Domus cannot prove that these folders are separate."
+                    }.into(),
+                })
             })
             .collect()
     }
@@ -1108,6 +1143,76 @@ mod tests {
                 topology_assurances: Vec::new(),
             },
         ))
+    }
+
+    #[test]
+    fn relationship_review_only_lists_opaque_pairs_with_exact_bindings() -> Result<()> {
+        let (_fixture, mut configuration) = fixture()?;
+        let client = FilesystemClient::new(configuration.clone(), "a".repeat(64))?;
+        assert!(
+            client
+                .required_relationship_confirmations("media")?
+                .is_empty()
+        );
+        configuration.providers.push(ProviderMapping {
+            scope: "other-view".into(),
+            boundary: configuration.providers[0].boundary.clone(),
+        });
+        configuration
+            .roots
+            .iter_mut()
+            .find(|root| root.root_id == "media")
+            .ok_or(Error::Internal("missing fixture media"))?
+            .provider_scope = "other-view".into();
+        let client = FilesystemClient::new(configuration.clone(), "a".repeat(64))?;
+        let pairs = client.required_relationship_confirmations("media")?;
+        assert_eq!(pairs, client.required_relationship_confirmations("state")?);
+        assert_eq!(pairs.len(), 1);
+        assert_eq!(pairs[0].left.root_id, "media");
+        assert_eq!(pairs[0].right.root_id, "state");
+        assert_eq!(pairs[0].left.binding_revision, 1);
+        assert_eq!(
+            Path::new(&pairs[0].left.path),
+            configuration.providers[0].boundary.join("media")
+        );
+        assert!(pairs[0].reason.contains("different storage mappings"));
+        assert!(client.open("media", StorageRole::Media).is_err());
+        assure(&mut configuration)?;
+        assert!(
+            FilesystemClient::new(configuration.clone(), "a".repeat(64))?
+                .open("media", StorageRole::Media)
+                .is_ok()
+        );
+        configuration.roots[0].binding_revision += 1;
+        assert!(FilesystemClient::new(configuration, "a".repeat(64)).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn relationship_review_rejects_an_equal_alias_even_with_assurance() -> Result<()> {
+        let (_fixture, mut configuration) = fixture()?;
+        let boundary = configuration.providers[0].boundary.clone();
+        std::fs::create_dir(boundary.join("route"))?;
+        let alias = boundary.join("route").join("..").join("state");
+        let (expected, _) =
+            DirectoryExpectation::inspect(&boundary.join("state"), &LibraryPath::parse("")?)?;
+        configuration.providers.push(ProviderMapping {
+            scope: "alias".into(),
+            boundary: alias,
+        });
+        let media = configuration
+            .roots
+            .iter_mut()
+            .find(|root| root.root_id == "media")
+            .ok_or(Error::Internal("missing fixture media"))?;
+        media.provider_scope = "alias".into();
+        media.relative.clear();
+        media.expected = expected;
+        assure(&mut configuration)?;
+        let client = FilesystemClient::new(configuration, "a".repeat(64))?;
+        assert!(client.required_relationship_confirmations("media").is_err());
+        assert!(client.open("media", StorageRole::Media).is_err());
+        Ok(())
     }
 
     #[test]

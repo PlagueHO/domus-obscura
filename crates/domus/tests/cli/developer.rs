@@ -141,7 +141,7 @@ fn developer_https_processes_validate_tls_and_retain_state()
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn developer_library_and_soulseek_account_changes_restart_both_real_children()
+async fn developer_library_changes_restart_children_but_soulseek_account_saves_do_not()
 -> Result<(), Box<dyn std::error::Error>> {
     let fixture = tempdir()?;
     let binaries = fixture.path().join("bin");
@@ -524,21 +524,37 @@ async fn developer_library_and_soulseek_account_changes_restart_both_real_childr
     );
     let username = format!("fixture-{:016x}", rand::random::<u64>());
     let password = format!("{:032x}", rand::random::<u128>());
+    let account_url = format!("{origin}/api/system/soulseek-account");
+    let account_status: serde_json::Value = client
+        .get(&account_url)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
     let account_request = serde_json::json!({
-        "expected_revision":current["revision"],
+        "expected_revision":account_status["revision"],
+        "request_token":format!("{:032x}",rand::random::<u128>()),
         "username":username,
         "password":password
     });
-    let changes_url = format!("{origin}/api/system/soulseek-account/changes");
+    let pending_job = {
+        let source = domus::infrastructure::server::configuration::ConfigurationService::open(
+            &configuration,
+        )?;
+        source
+            .open_store(domus::infrastructure::store::StoreOpenMode::Existing)?
+            .enqueue(1)?
+    };
     let rejected = client
-        .post(&changes_url)
+        .post(&account_url)
         .header("origin", &origin)
         .json(&account_request)
         .send()
         .await?;
     assert_eq!(rejected.status(), reqwest::StatusCode::FORBIDDEN);
     let rejected = client
-        .post(&changes_url)
+        .post(&account_url)
         .header("origin", "https://invalid.example")
         .header("x-domus-csrf", "1")
         .json(&account_request)
@@ -546,7 +562,7 @@ async fn developer_library_and_soulseek_account_changes_restart_both_real_childr
         .await?;
     assert_eq!(rejected.status(), reqwest::StatusCode::FORBIDDEN);
     let account: serde_json::Value = client
-        .post(&changes_url)
+        .post(&account_url)
         .header("origin", &origin)
         .header("x-domus-csrf", "1")
         .json(&account_request)
@@ -555,32 +571,44 @@ async fn developer_library_and_soulseek_account_changes_restart_both_real_childr
         .error_for_status()?
         .json()
         .await?;
-    assert_eq!(account["state"], "approved");
+    assert_eq!(account["configured"], true);
+    assert_eq!(account["username"], username);
+    assert_eq!(account["request_token"], account_request["request_token"]);
     let account_response = account.to_string();
-    assert!(!account_response.contains(&username));
     assert!(!account_response.contains(&password));
-    let change_id = account["id"].as_i64().ok_or("account change ID")?;
     assert!(
-        domus::infrastructure::server::developer::control(
-            &configuration,
-            &format!("account:{}", change_id + 1),
-        )
-        .await
-        .is_err()
+        domus::infrastructure::server::developer::control(&configuration, "account:1",)
+            .await
+            .is_err()
     );
     assert_eq!(
         checked(&["developer-control", config, "status"])?["processes"],
         current["processes"]
     );
-    let response = client
-        .post(format!("{changes_url}/{change_id}/activate"))
+    let retired = client
+        .post(format!("{account_url}/changes/1/activate"))
         .header("origin", &origin)
         .header("x-domus-csrf", "1")
         .json(&serde_json::json!({}))
         .send()
         .await?;
-    assert_eq!(response.status(), reqwest::StatusCode::ACCEPTED);
-    wait_ready()?;
+    assert_eq!(retired.status(), reqwest::StatusCode::NOT_FOUND);
+    assert_eq!(
+        checked(&["developer-control", config, "status"])?["processes"],
+        current["processes"]
+    );
+    {
+        let source = domus::infrastructure::server::configuration::ConfigurationService::open(
+            &configuration,
+        )?;
+        source
+            .open_store(domus::infrastructure::store::StoreOpenMode::Existing)?
+            .request_job_control(
+                pending_job,
+                1,
+                domus::infrastructure::store::JobControlAction::Cancel,
+            )?;
+    }
     let account_current = checked(&["developer-control", config, "status"])?;
     assert_eq!(account_current["state"], "ready");
     for role in ["api", "worker"] {
@@ -591,25 +619,22 @@ async fn developer_library_and_soulseek_account_changes_restart_both_real_childr
                 .find(|process| process["role"] == role)?["pid"]
                 .as_u64()
         };
-        assert_ne!(
+        assert_eq!(
             pid(&account_current),
             pid(&current),
-            "{role} did not restart for the account"
+            "{role} restarted for an account save"
         );
     }
     let result: serde_json::Value = client
-        .get(format!("{changes_url}/{change_id}"))
+        .get(&account_url)
         .header("origin", &origin)
         .send()
         .await?
         .error_for_status()?
         .json()
         .await?;
-    assert_eq!(result["state"], "active");
-    assert_eq!(
-        result["configuration_revision"],
-        account_current["revision"]
-    );
+    assert_eq!(result["revision"], account["revision"]);
+    assert_eq!(account_current["revision"], current["revision"]);
     for path in [
         "/api/library/backups/changes".to_owned(),
         format!("/api/library/backups/changes/{batch_id}"),
@@ -628,12 +653,12 @@ async fn developer_library_and_soulseek_account_changes_restart_both_real_childr
             historical["configuration_revision"],
             applied["configuration_revision"]
         );
-        assert_ne!(
+        assert_eq!(
             historical["configuration_revision"],
             account_current["revision"]
         );
-        assert_eq!(historical["runtime_ready"], false);
-        assert_eq!(historical["historical"], true);
+        assert_eq!(historical["runtime_ready"], true);
+        assert_eq!(historical["historical"], false);
     }
     let after_account: serde_json::Value = serde_json::from_slice(&std::fs::read(&configuration)?)?;
     assert_eq!(after_account["services"], document["services"]);

@@ -60,7 +60,10 @@ for (const backup of [false, true]) {
       exact: true,
     });
     await expect(
-      card.getByRole("button", { name: backup ? "Add backup" : "Change", exact: true }),
+      card.getByRole("button", {
+        name: backup ? "Add backup" : "Edit primary folder",
+        exact: true,
+      }),
     ).toBeDisabled();
     await card.getByRole("button", { name: "Check saved change", exact: true }).click();
     await expect(card.getByText(path, { exact: true })).toBeVisible();
@@ -74,7 +77,10 @@ for (const backup of [false, true]) {
     expect(activations).toBe(0);
     await card.getByRole("button", { name: `Restart and apply ${role}`, exact: true }).click();
     await expect(
-      card.getByRole("button", { name: backup ? "Add backup" : "Change", exact: true }),
+      card.getByRole("button", {
+        name: backup ? "Add backup" : "Edit primary folder",
+        exact: true,
+      }),
     ).toBeEnabled();
     await expect(
       card.getByText(backup ? "Backup library added" : "Primary library changed", { exact: true }),
@@ -137,9 +143,11 @@ test("library folder settings keep manual primary-led scans and backup checks av
   await expect(primary.locator(".library-folder-path").first()).toBeVisible();
   const backupFolders = backups.getByRole("table", { name: "Backup folders" });
   await expect(backupFolders.getByRole("cell", { name: /backup/i }).first()).toBeVisible();
-  const change = primary.getByRole("button", { name: "Change", exact: true });
+  const change = primary.getByRole("button", { name: "Edit primary folder", exact: true });
   const add = backups.getByRole("button", { name: "Add backup", exact: true });
-  expect((await change.boundingBox())?.width).toBe((await add.boundingBox())?.width);
+  const remove = backupFolders.getByRole("button", { name: /^Remove / }).first();
+  expect((await change.boundingBox())?.width).toBe((await remove.boundingBox())?.width);
+  expect((await change.boundingBox())?.height).toBe((await remove.boundingBox())?.height);
   expect((await add.boundingBox())!.y).toBeGreaterThan((await backupFolders.boundingBox())!.y);
   await expect(page.getByRole("textbox", { name: "Server folder path", exact: true })).toHaveCount(
     0,
@@ -149,7 +157,7 @@ test("library folder settings keep manual primary-led scans and backup checks av
   const dialog = page.getByRole("dialog", { name: "Add backup folder", exact: true });
   await expect(dialog.getByRole("textbox", { name: "Location" })).toBeVisible();
   await expect(backups.getByRole("combobox", { name: "Library folder" })).toHaveCount(0);
-  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await page.screenshot({ path: test.info().outputPath("library-folders.png"), fullPage: true });
   const scans = page.getByRole("link", { name: "Open Library scans", exact: true });
   await expect(scans).toHaveAttribute("title", "Open Library scans");

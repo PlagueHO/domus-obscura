@@ -19,9 +19,12 @@ import {
   Check,
   CompactTable,
   Cover,
+  DialogFooter,
+  DialogHeader,
   Empty,
   EmptyState,
   HeaderCard,
+  IconBadge,
   HeaderIconAction,
   LoadingState,
   Pager,
@@ -135,12 +138,47 @@ function ComponentLibrary() {
           Keyboard-accessible explicit acknowledgement
         </Check>
         <div className="settings-save-footer">
-          <SettingsSaveButton disabled>Save settings</SettingsSaveButton>
+          <SettingsSaveButton disabled onCancel={() => {}} cancelDisabled>
+            Save settings
+          </SettingsSaveButton>
         </div>
+      </Card>
+      <Card title="Folder dialog layout">
+        <DialogHeader
+          titleId="example-folder-title"
+          title="Add backup folder"
+          descriptionId="example-folder-instruction"
+        >
+          Enter a folder path on the application host, or browse to select one.
+        </DialogHeader>
+        <SettingsRow label="Example location" wide>
+          {(attributes) => (
+            <div className="path-field">
+              <input {...attributes} readOnly value="D:\Example library" />
+              <Button variant="secondary" width="small" disabled>
+                Browse…
+              </Button>
+            </div>
+          )}
+        </SettingsRow>
+        <DialogFooter>
+          <Button variant="secondary" width="small" disabled>
+            Cancel
+          </Button>
+          <Button width="small" disabled>
+            Add
+          </Button>
+        </DialogFooter>
       </Card>
       <Card title="Status and empty states">
         <div className="actions">
           <Badge>Pending review</Badge>
+          <IconBadge label="Scan needs attention" tone="warning">
+            <Icon name="warning" />
+          </IconBadge>
+          <IconBadge label="Scan only">
+            <Icon name="eye" />
+          </IconBadge>
           {(["ready", "scanning", "pending", "attention", "failed"] as const).map((status) => (
             <StatusBadge key={status} status={status} />
           ))}

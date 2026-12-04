@@ -96,30 +96,79 @@ export function Button({
 
 export const SettingsSaveTarget = createContext<HTMLDivElement | null>(null);
 
-export function SettingsSaveButton(
-  props: ButtonHTMLAttributes<HTMLButtonElement> & {
-    busy?: boolean;
-  },
-) {
+export function SettingsSaveButton({
+  description,
+  onCancel,
+  cancelDisabled,
+  ...props
+}: ButtonHTMLAttributes<HTMLButtonElement> & {
+  busy?: boolean;
+  description?: string | undefined;
+  onCancel?: () => void;
+  cancelDisabled?: boolean;
+}) {
   const target = useContext(SettingsSaveTarget);
+  const descriptionId = useId();
   const button = (
-    <Button
-      {...props}
-      width="large"
-      icon={
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          aria-hidden="true"
-        >
-          <path d="M4 3h13l4 4v14H3V3h1Zm3 0v6h10V3M7 21v-8h10v8" />
-        </svg>
-      }
-    />
+    <>
+      {description && (
+        <p id={descriptionId} className="settings-save-note">
+          {description}
+        </p>
+      )}
+      <div className="settings-save-actions">
+        {onCancel && (
+          <Button variant="secondary" width="medium" disabled={cancelDisabled} onClick={onCancel}>
+            Cancel changes
+          </Button>
+        )}
+        <Button
+          {...props}
+          aria-describedby={
+            description
+              ? [props["aria-describedby"], descriptionId].filter(Boolean).join(" ")
+              : props["aria-describedby"]
+          }
+          width="large"
+          icon={
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              aria-hidden="true"
+            >
+              <path d="M4 3h13l4 4v14H3V3h1Zm3 0v6h10V3M7 21v-8h10v8" />
+            </svg>
+          }
+        />
+      </div>
+    </>
   );
   return target ? createPortal(button, target) : button;
+}
+
+export function DialogHeader({
+  titleId,
+  title,
+  descriptionId,
+  children,
+}: {
+  titleId: string;
+  title: string;
+  descriptionId: string;
+  children: ReactNode;
+}) {
+  return (
+    <header className="dialog-heading">
+      <h2 id={titleId}>{title}</h2>
+      <p id={descriptionId}>{children}</p>
+    </header>
+  );
+}
+
+export function DialogFooter({ children }: { children: ReactNode }) {
+  return <footer className="dialog-footer">{children}</footer>;
 }
 
 export function HeaderIconAction({
@@ -170,13 +219,15 @@ export function CompactTable({
   label,
   columns,
   children,
+  className = "",
 }: {
   label: string;
   columns: string[];
   children: ReactNode;
+  className?: string;
 }) {
   return (
-    <table className="compact-table" aria-label={label}>
+    <table className={`compact-table ${className}`} aria-label={label}>
       <thead>
         <tr>
           {columns.map((column) => (
@@ -283,6 +334,23 @@ export function Badge({ children, tone = "neutral" }: { children: ReactNode; ton
   return (
     <span data-slot="badge" className={`badge badge-${tone}`}>
       {children}
+    </span>
+  );
+}
+
+export function IconBadge({
+  label,
+  tone = "neutral",
+  children,
+}: {
+  label: string;
+  tone?: Tone;
+  children: ReactNode;
+}) {
+  return (
+    <span data-slot="badge" className={`badge badge-${tone} badge-icon`} title={label}>
+      {children}
+      <span className="visually-hidden">{label}</span>
     </span>
   );
 }

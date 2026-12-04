@@ -22,8 +22,9 @@ pub(crate) use selection::DirectorySnapshot;
 #[cfg(test)]
 pub(crate) use selection::fixture_storage;
 pub use selection::{
-    FilesystemClient, LogicalRootBinding, ProviderMapping, RootRevision, StorageConfiguration,
-    StorageLease, StorageRole, StorageRoot, TopologyAssurance,
+    FilesystemClient, LogicalRootBinding, ProviderMapping, RelationshipConfirmation,
+    RelationshipRoot, RootRevision, StorageConfiguration, StorageLease, StorageRole, StorageRoot,
+    TopologyAssurance,
 };
 pub(crate) use state::initialize_selection;
 pub(crate) use state::sqlite_context;

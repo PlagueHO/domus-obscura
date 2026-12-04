@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Location } from "../src/generated/Location";
 import type { LibraryScanPolicy } from "../src/generated/LibraryScanPolicy";
 import type { SaveLibraryScanPolicy } from "../src/generated/SaveLibraryScanPolicy";
@@ -34,6 +34,18 @@ export function LibraryMaintenance({
   const primary = locations.find((location) => location.kind === "main");
   const backups = locations.filter((location) => location.kind === "backup");
   const blocked = readOnly || command.busy || !primary;
+  const scanning = locations.some(
+    (location) =>
+      location.coverage === "scanning" ||
+      ["pending", "queued", "running", "waiting", "interrupted"].includes(
+        location.automatic_scan?.state ?? "",
+      ),
+  );
+  useEffect(() => {
+    if (!scanning) return;
+    const timer = setInterval(onChanged, 2000);
+    return () => clearInterval(timer);
+  }, [scanning, onChanged]);
   return (
     <>
       <header className="page-heading">

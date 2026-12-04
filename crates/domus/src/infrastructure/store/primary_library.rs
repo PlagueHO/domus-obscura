@@ -125,8 +125,9 @@ impl Store {
             require_idle(&transaction)?;
         }
         let account_pending: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM soulseek_account_changes WHERE state IN ('preparing','approved','activating'))",
-            [], |row| row.get(0),
+            "SELECT EXISTS(SELECT 1 FROM soulseek_account_changes WHERE state='activating')",
+            [],
+            |row| row.get(0),
         )?;
         if account_pending {
             return Err(Error::Conflict("Finish or cancel the pending Soulseek account change before changing library folders.".into()));

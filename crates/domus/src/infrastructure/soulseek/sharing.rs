@@ -47,11 +47,12 @@ pub(crate) struct Account {
 }
 
 impl Account {
-    fn new(database: &StoreSource, configuration: SharingAccount) -> Result<Arc<Self>> {
-        let credentials = crate::infrastructure::worker::read_credentials(
+    fn new(database: &StoreSource, mut configuration: SharingAccount) -> Result<Arc<Self>> {
+        let (path, mut credentials) = crate::infrastructure::worker::resolve_credentials(
             database,
             &configuration.credentials_file,
         )?;
+        configuration.credentials_file = path;
         let lock = crate::infrastructure::worker::account_lock(database, &credentials)?;
         let socket =
             super::connect(configuration.server, IO_TIMEOUT).map_err(Error::SoulseekTransport)?;
@@ -60,11 +61,15 @@ impl Account {
             session: Mutex::new(session),
             configuration,
             database: database.clone(),
-            username: credentials.username,
+            username: std::mem::take(&mut credentials.username),
             _lock: lock,
             reconnect: Mutex::new(super::ReconnectBudget::default()),
             advertisement: Mutex::new((0, 0, None)),
         }))
+    }
+
+    pub(crate) fn credentials_file(&self) -> &std::path::Path {
+        &self.configuration.credentials_file
     }
 
     pub(crate) fn session(

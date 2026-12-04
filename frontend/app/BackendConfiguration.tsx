@@ -66,6 +66,7 @@ export function BackendConfiguration({
   });
   const content = useRef<HTMLDivElement>(null);
   const [saveTarget, setSaveTarget] = useState<HTMLDivElement | null>(null);
+  const [accountRefresh, setAccountRefresh] = useState(0);
   useEffect(() => {
     content.current?.scrollTo(0, 0);
   }, [section]);
@@ -98,6 +99,7 @@ export function BackendConfiguration({
         busy: resource.loading || relatedLoading,
         refresh: () => {
           resource.refresh();
+          setAccountRefresh((value) => value + 1);
           onRefreshRelated?.();
         },
       }}
@@ -161,10 +163,12 @@ export function BackendConfiguration({
             >
               <div className="configuration-messages">
                 <Alert error={resource.error} />
-                <p className="muted">
-                  Primary library and Soulseek account changes restart the API and worker. Other
-                  host settings are managed by the operator.
-                </p>
+                {section !== "music_roots" && (
+                  <p className="muted">
+                    Library folder changes can restart the API and worker. Account saves do not
+                    restart the app. Other host settings are managed by the operator.
+                  </p>
+                )}
                 {state?.restart_required && (
                   <div className="configuration-notice" role="status">
                     <div>
@@ -245,7 +249,7 @@ export function BackendConfiguration({
                 <ConfigurationCard title="Soulseek account">
                   <SoulseekAccount
                     disabled={policyReadOnly || !fresh}
-                    onChanged={resource.refresh}
+                    refreshKey={accountRefresh}
                   />
                 </ConfigurationCard>
               )}

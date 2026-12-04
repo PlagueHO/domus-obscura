@@ -21,7 +21,62 @@ fn schema_one_upgrades_without_losing_existing_jobs() -> Result<(), Box<dyn std:
     drop(store);
     let current = rusqlite::Connection::open(&database)?;
     let version: i64 = current.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    assert_eq!(version, 38);
+    assert_eq!(version, 39);
+    Ok(())
+}
+
+#[test]
+fn soulseek_account_upgrade_preserves_the_saved_legacy_account()
+-> Result<(), Box<dyn std::error::Error>> {
+    let data = tempdir()?;
+    let database = data.path().join("account-upgrade.db");
+    let old = rusqlite::Connection::open(&database)?;
+    let mut migrations =
+        std::fs::read_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations"))?
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect::<Result<Vec<_>, _>>()?;
+    migrations.sort();
+    for migration in migrations.iter().take(38) {
+        old.execute_batch(&std::fs::read_to_string(migration)?)?;
+    }
+    old.execute_batch("PRAGMA user_version=38;")?;
+    old.execute(
+        "INSERT INTO soulseek_account_changes(id,expected_revision,state,file_identity) VALUES(7,?1,'approved','fixture-native-identity')",
+        ["a".repeat(64)],
+    )?;
+    drop(old);
+    drop(Store::open(&database)?);
+    let current = rusqlite::Connection::open(&database)?;
+    let retained: (i64,String,String,Option<String>,Option<bool>) = current.query_row(
+        "SELECT id,state,file_identity,request_token,password_replaced FROM soulseek_account_changes",
+        [], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)),
+    )?;
+    assert_eq!(
+        retained,
+        (
+            7,
+            "approved".into(),
+            "fixture-native-identity".into(),
+            None,
+            None
+        )
+    );
+    current.execute(
+        "INSERT INTO soulseek_account_changes(expected_revision,state,file_identity,request_token,password_replaced) VALUES(?1,'approved','new-fixture-identity',?2,0)",
+        ["b".repeat(64),"c".repeat(32)],
+    )?;
+    assert!(
+        current
+            .execute(
+                "UPDATE soulseek_account_changes SET password_replaced=1 WHERE id=8",
+                []
+            )
+            .is_err()
+    );
+    assert_eq!(
+        current.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?,
+        39
+    );
     Ok(())
 }
 
@@ -63,7 +118,7 @@ fn settings_limit_upgrade_preserves_immutable_versions_and_plan_references()
     let current = rusqlite::Connection::open(&database)?;
     current.pragma_update(None, "foreign_keys", "ON")?;
     let version: i64 = current.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    assert_eq!(version, 38);
+    assert_eq!(version, 39);
     let preserved: (String, i64) = current.query_row(
         "SELECT body,created_at FROM settings_versions WHERE id=17",
         [],
