@@ -1,8 +1,9 @@
 # Domus Obscura - Detailed agent operations
 
-This guide preserves the detailed operational rules from the original root
-AGENTS.md. Read the relevant command and service boundaries before changing them.
-The root AGENTS.md provides the short command and repository guide.
+This guide contains command-specific safety and recovery rules.
+Read the relevant command and service boundaries before changing them.
+Use [AGENTS.md](../AGENTS.md) for shared task commands, layout, the change
+checklist, CI requirements, conventions and general approval boundaries.
 
 The [operator guide](operator-guide.md) defines the shared foreground lifecycle,
 all-state-user maintenance boundary, consistent backup/restore, and safe upgrades.
@@ -225,10 +226,8 @@ remain indexed files with diagnostics. Do not reuse browsing header evidence as
 full-stream validation or exact-edition proof. Migration leaves legacy metadata
 unobserved until an explicit scan.
 
-Physical scale and memory checks are separate from `scale` query fixtures.
-Read [the scale evidence runbook](physical-scan-scale.md) before running them.
-Keep local generated checks within 4,096 files and 1 GiB of run storage.
-Full-size datasets are Azure-only and require separate resource/cost approval.
+Use the physical-scale commands and approval limits in [AGENTS.md](../AGENTS.md)
+and [the scale evidence runbook](physical-scan-scale.md).
 Private test-process transport injection must remain absent from normal builds.
 
 Artists, albums, members and assets use location-scoped keyset pages. Conservative
@@ -499,32 +498,44 @@ Do not replace readiness with process creation or detach operation threads.
 Tokio documents that started [blocking tasks cannot be aborted](https://docs.rs/tokio/latest/tokio/task/fn.spawn_blocking.html);
 the long-lived scheduler and its bounded operation lanes use dedicated threads.
 
-Use the pinned tools from rust-toolchain.toml, .node-version, and package.json.
+### Generated browser harness
 
-On Windows, use the launcher. It finds a complete installed MSVC environment.
-It selects the installed exact release from `rust-toolchain.toml`. It accepts
-the stable alias only when its exact version matches that pin. `rustup run`
-selects the compiler without installing a missing toolchain.
+The Windows launcher does not install a missing toolchain. It runs frontend
+scripts directly in `frontend` to avoid task-state paths that exceed Windows
+path limits in long worktrees. See [AGENTS.md](../AGENTS.md) for pinned tools and
+shared task commands.
 
-The launcher runs frontend scripts directly in `frontend`. This avoids workspace
-task-state paths that exceed Windows path limits in long worktree paths.
+Build the isolated sample-data browser harness without a listener:
 
 ```powershell
-.\dev.ps1 bootstrap
-.\dev.ps1 check
-.\dev.ps1 build
-.\dev.ps1 smoke
+.\dev.ps1 local-test-build
 ```
 
-Use `.\dev.ps1 local-test` for the isolated sample-data browser harness at
-`http://127.0.0.1:4173`. It needs no provider credentials. Use
-`.\dev.ps1 local-test-build` to build it without starting a listener.
-The harness is a separate development example, not a production auth mode.
-It must never accept existing library roots or databases.
+Start that harness at `http://127.0.0.1:4173`:
+
+```powershell
+.\dev.ps1 local-test
+```
+
+On Linux, use the same tasks:
+
+```sh
+cargo task local-test-build
+cargo task local-test
+```
+
+Keep the local browser test harness in its separate development example.
+It can use only fresh temporary databases and generated roots, never the
+production API router, live providers or existing-library paths.
+It needs no provider credentials and is not a production authentication mode.
 The real HTTPS API also supports explicit `environment: development` configuration.
 It uses the fixed `_anonymous` identity without Entra and accepts a valid developer
-certificate. Keep it loopback-only. Production is the default and requires Entra;
-missing credentials must never select development mode.
+certificate. Keep it loopback-only. An explicit configuration defaults to production
+and requires Entra. Missing credentials must never select development mode.
+The separate no-configuration single-user launch is described in the
+[startup guide](../README.md#single-user-launch-without-cloud-setup).
+
+### Acquisition and publication commands
 
 `domus worker-once --host <absolute-host-file> <absolute-operation-file>` is an experimental blocking
 worker for an approved acquisition with an explicitly selected source. It opens only outgoing
@@ -904,35 +915,6 @@ Cancellation suppresses the response, but must not abandon current provider
 budget/cache persistence. A transport error must drain that operation before
 returning failure. Startup must not create or upgrade a database.
 
-On Linux, use the same Rust task interface.
-
-```sh
-cargo task bootstrap
-cargo task check
-cargo task build
-cargo task smoke
-```
-
-Use a targeted Rust test during development.
-
-```sh
-cargo task test interrupted_scan
-```
-
-Regenerate shared TypeScript declarations after a Rust contract change.
-
-```sh
-cargo task contracts
-```
-
-Run the separate scale check after index/query changes.
-
-```sh
-cargo task scale
-```
-
-Use the Windows launcher in place of the Cargo task prefix on Windows.
-
 The connected local Music browser is in `frontend/app`. `build` also builds it
 to `frontend/dist-app`. See `docs/local-development.md` for explicit anonymous
 HTTPS setup with a developer certificate. `scripts/local-setup.ps1` creates only
@@ -944,48 +926,48 @@ publication. Never add automatic retries or overwrite existing album content.
 `settings-default` exports the authoritative defaults. `staging-init` creates
 and binds private staging through its normal ownership rules.
 
-## Layout
+## Distribution and host permissions
 
-- crates/domus/src/domain: path, job-state, output-template, and edition-plan rules.
-- crates/domus/src/application.rs: read-only indexing use cases.
-- crates/domus/src/infrastructure: SQLite, filesystem, Entra, direct TLS, and guarded API adapters.
-- crates/domus/migrations: versioned schema.
-- crates/domus/tests: isolated filesystem/database workflows and scale checks.
-- frontend/src: neutral React components and generated Rust contracts.
-- frontend/local-test: isolated sample-data browser harness, not the production application.
-- crates/domus/examples/local_test.rs: loopback-only test server using temporary fixture state.
-- xtask: shared development tasks.
-- PRODUCT.md: approved product context and open design decisions.
+### Docker
 
-## Changing a shared rule - Checklist
+Read [Docker distribution](docker.md) before changing image or Compose behavior.
+Docker builds can install tools inside build images, not on the host.
+Use fresh generated volumes for checks. Preserve loopback access and native
+bindings across API/worker containers. Engine-only checks are not Windows-host
+evidence. Docker settings, runner setup, and public registry visibility changes
+need separate approval.
 
-1. Change the authoritative Rust rule.
-2. Add an isolated regression test.
-3. Regenerate affected TypeScript declarations.
-4. Run the targeted check.
-5. Run the full check before delivery.
-6. Update directly related documentation.
+```powershell
+.\dev.ps1 docker-build
+.\dev.ps1 docker-check
+```
 
-## CI Pipeline
+```sh
+cargo task docker-build
+cargo task docker-check
+```
 
-- **Check and build** checks generated contracts, formatting, Clippy, Rust tests, frontend types/tests, and builds on Windows/Linux.
-- **Million-record pagination** runs separately on both systems.
-- Treat configured CI as unverified until a remote run succeeds.
+### Windows
 
-## Conventions
+Read [Windows operations](windows-services.md) before changing installer or
+service behavior. NSIS compilation is not installation or native lifecycle
+proof. Do not install tools, create accounts, change ACLs, register services,
+or reboot a host without separate approval.
 
-| Concern                  | Rule                                   |
-| ------------------------ | -------------------------------------- |
-| Rust formatting          | rustfmt                                |
-| Frontend/docs formatting | Prettier                               |
-| Line endings             | LF with a final newline                |
-| Lockfiles                | Keep Cargo.lock and one pnpm-lock.yaml |
+```powershell
+.\dev.ps1 package-windows
+.\dev.ps1 package-check
+.\dev.ps1 installer-windows
+```
 
-## Operational boundaries
+### Linux
 
-- Use generated or permitted fixtures for local checks.
-- Keep application state outside configured library roots.
-- Get separate approval for live downloads, existing-library writes, external configuration, software installation, and public exposure.
-- Do not deploy or call this foundation the complete V1 application.
-- Preserve user-authored guidance.
-- Do not modify the previous music-organizer repository.
+Read [Linux operations](linux-services.md) before changing package or systemd
+behavior. Build on the native Ubuntu 24.04 x86_64 GNU/Linux baseline.
+Unit validation and foreground process checks are not installed-service or
+reboot proof. Keep manual installation and all host changes separately approved.
+
+```sh
+cargo task package-linux
+cargo task package-check-linux
+```

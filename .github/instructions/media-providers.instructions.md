@@ -13,6 +13,19 @@ applyTo: "crates/domus/**/*.rs"
 - Preserve longer provider backoff. Never automatically clear an unsupported retry pause.
 - Route image retrieval through ImageService and bounded ImageProcessor work. Recheck fresh exact-release evidence and frozen processing options before persistence.
 
+## Acquisition and staging
+
+- Bind new acquisition to a validated, frozen provider snapshot. Keep legacy receipts possible.
+- Keep multi-album plan writes atomic. Require separate approval for each album.
+- Commit transfer intent before submission. Never reset an uncertain submission on reclaim.
+- Keep peer paths out of filesystem APIs.
+- Keep the staging root's OS lock alive through every staged-file operation. Never replace a live owner marker.
+- Check permissions on the actual no-follow handle. Require a sealed input receipt after exact stream completion.
+- Verify interrupted outputs without rewriting them. Keep partial or different files unchanged and return an error.
+- Recheck approvals before new effects. Preserve receipts for already-submitted work when index observations change.
+- Bind artwork approval to the exact JPEG preview and plan version. Never infer user approval from CAA edit approval.
+- Require the approved cover before new normalization effects and final handoff. Preserve legacy receipts without inventing approval.
+
 ## Audio and image output
 
 - Check every MP3 audio frame against the frozen audio profile and require complete decoding. Legacy MP3 plans still require exactly 320 kbps CBR. VBR requires observed audio-frame bitrate variation, not a preset or average-bitrate claim. Keep the optional first metadata frame separate; never substitute average or advertised bitrate.
