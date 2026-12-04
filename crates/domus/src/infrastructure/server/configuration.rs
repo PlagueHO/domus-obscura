@@ -1143,7 +1143,13 @@ impl ConfigurationService {
             .map_err(|error| issue_for_error(&error))?;
         let store = store
             .with_paired_media(paired_media)
-            .map_err(|error| issue_for_error(&error))?;
+            .map_err(|error| issue_for_error(&error))?
+            .with_soulseek_account_directory(
+                self.path
+                    .parent()
+                    .ok_or_else(|| issue("configuration", "Configuration parent is missing."))?
+                    .to_owned(),
+            );
         self.check_files(&saved, &store)
             .map_err(|error| issue_for_error(&error))?;
         if let Some(cache) = &saved.cache {

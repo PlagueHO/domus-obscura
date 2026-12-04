@@ -21,6 +21,74 @@ fn duplicate(request: &SaveSoulseekAccount) -> SaveSoulseekAccount {
 }
 
 #[test]
+fn backend_configuration_soulseek_account_saved_validation_resolves_managed_accounts() -> TestResult
+{
+    for mode in ["local_acquisition", "worker_acquisition", "sharing"] {
+        let mut fixture = Fixture::new(false)?;
+        let staging = crate::infrastructure::permissions::private_test_directory()?;
+        fixture.select_root(
+            "staging",
+            crate::infrastructure::filesystem::StorageRole::Staging,
+            staging.path(),
+        )?;
+        let mut document: Value = serde_json::from_slice(&std::fs::read(&fixture.path)?)?;
+        let acquisition = json!({
+            "staging_root":staging.path(), "server":"8.8.8.8:2242",
+            "acknowledge_plaintext_login":true
+        });
+        match mode {
+            "local_acquisition" => document["local_acquisition"] = acquisition,
+            "worker_acquisition" => {
+                document["production_worker"] =
+                    json!({"queue_capacity":64, "acquisition":acquisition});
+            }
+            _ => {
+                let mut policy =
+                    serde_json::to_value(crate::domain::sharing::SharePolicy::default())?;
+                policy["access"] = json!("all");
+                policy["roots"] = json!([{"binding_id":99,"alias":"Music"}]);
+                document["production_worker"] = json!({
+                    "queue_capacity":64, "sharing":{
+                        "policy":policy, "account":{
+                            "server":"8.8.8.8:2242", "acknowledge_plaintext_login":true
+                        }
+                    }
+                });
+            }
+        }
+        let bytes = serde_json::to_vec(&document)?;
+        std::fs::write(&fixture.path, &bytes)?;
+        fixture.source = ConfigurationService::open(&fixture.path)?;
+        let mut store = fixture.source.open_store(StoreOpenMode::Current)?;
+        drop(crate::infrastructure::staging::StagingRoot::open(
+            &mut store,
+            staging.path(),
+        )?);
+        drop(store);
+        assert!(
+            !fixture.source.validate_saved()?.errors.is_empty(),
+            "{mode}"
+        );
+        let account = fixture
+            .source
+            .save_soulseek_account(account_request(&fixture.source)?)?;
+        let result = fixture.source.validate_saved()?;
+        assert!(
+            result.errors.is_empty(),
+            "{mode}: {}",
+            serde_json::to_string(&result.errors)?
+        );
+        assert!(result.state.is_none());
+        assert_eq!(std::fs::read(&fixture.path)?, bytes);
+        assert_eq!(
+            fixture.source.soulseek_account_status()?.revision,
+            account.revision
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn backend_configuration_soulseek_account_saves_immediately_without_host_changes_or_secrets_in_sqlite()
 -> TestResult {
     let fixture = Fixture::new(false)?;

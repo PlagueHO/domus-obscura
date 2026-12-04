@@ -81,6 +81,7 @@ export function SoulseekAccount({
         );
       }
       setSaved({ base: status.data, value: result });
+      status.refresh();
       setUsername(undefined);
       setPassword("");
       setUncertain(false);
