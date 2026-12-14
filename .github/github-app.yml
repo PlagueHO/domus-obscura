@@ -39,5 +39,7 @@ scripts:
     command: node scripts/developer-command.mjs check
   - name: "Workspace: Test developer lifecycle"
     command: node scripts/developer-command.mjs test developer
-server_ready_pattern: '^Domus ready:\s+(https?://\S+)\s*$'
-auto_open_in_browser: true
+server_ready_pattern: "^Domus ready:\\s+(https?://\\S+)\\s*$"
+automation:
+  auto_issue_session: true
+  remote_control: true
