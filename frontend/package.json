@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "dev:app": "vite --config vite.aspire.config.ts",
     "check": "tsc --noEmit && vitest run",
     "build": "tsc --noEmit && vite build",
     "build:app": "tsc --noEmit && vite build --config vite.app.config.ts",

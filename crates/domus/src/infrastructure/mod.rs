@@ -6,6 +6,10 @@ pub mod cache;
 pub mod catalog;
 pub mod certificates;
 pub mod commons;
+#[cfg(feature = "development-aspire")]
+pub(crate) mod development_assets;
+#[cfg(feature = "development-aspire")]
+pub(crate) mod development_telemetry;
 pub mod entra;
 pub mod filesystem;
 pub mod flac;
