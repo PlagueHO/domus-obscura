@@ -21,9 +21,9 @@ $pathMerge = $ast.Find({
 if (-not $pathMerge) { throw 'MSVC environment path preservation is missing.' }
 . ([scriptblock]::Create($pathMerge.Extent.Text))
 $mergedPath = Merge-ProcessPath `
-    -Primary 'C:\MSVC\bin;C:\Windows\System32' `
-    -Additional 'C:\tools\aspire;C:\windows\system32;C:\pnpm'
-if ($mergedPath -cne 'C:\MSVC\bin;C:\Windows\System32;C:\tools\aspire;C:\pnpm') {
+    -Primary 'C:\tools\aspire;C:\windows\system32;C:\pnpm' `
+    -Additional 'C:\MSVC\bin;C:\Windows\System32'
+if ($mergedPath -cne 'C:\tools\aspire;C:\windows\system32;C:\pnpm;C:\MSVC\bin') {
     throw "Caller PATH entries were not preserved without duplicates: $mergedPath"
 }
 
