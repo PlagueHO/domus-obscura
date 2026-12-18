@@ -597,7 +597,29 @@ async fn run_owned(path: &Path, instance: Option<&str>, confirmed: &mut bool) ->
                     .wait_ready(&mut logs)
                     .await?;
             }
-            verify_browser(&source, instance.is_some()).await
+            verify_browser(&source, instance.is_some()).await?;
+            let (probe, worker) = if instance.is_some() {
+                let (probe, worker) = tokio::task::block_in_place(|| {
+                    let probe = probe_info(&source)?;
+                    let worker = if probe.worker {
+                        Some(
+                            source
+                                .open_store(
+                                    crate::infrastructure::store::StoreOpenMode::ReadCurrent,
+                                )?
+                                .source(),
+                        )
+                    } else {
+                        None
+                    };
+                    Ok::<_, Error>((probe, worker))
+                })?;
+                let client = probe_client(&probe).await?;
+                (Some((probe, client)), worker)
+            } else {
+                (None, None)
+            };
+            Ok((probe, worker))
         };
         let startup = await_startup(
             startup,
@@ -607,47 +629,31 @@ async fn run_owned(path: &Path, instance: Option<&str>, confirmed: &mut bool) ->
             instance,
         )
         .await;
-        if let Err(error) = startup {
-            if stop_connection.is_none() {
-                eprintln!("Developer startup failed: {error}");
+        let (probe, worker) = match startup {
+            Ok(context) => context,
+            Err(error) => {
+                if stop_connection.is_none() {
+                    eprintln!("Developer startup failed: {error}");
+                }
+                let result = drain(&mut children, &mut logs).await;
+                *confirmed = children
+                    .iter_mut()
+                    .all(|child| matches!(child.process.try_wait(), Ok(Some(_))));
+                tokio::task::block_in_place(|| drop(listener));
+                drop(_lock);
+                if let Some(mut connection) = stop_connection {
+                    let response = match &result {
+                        Ok(()) => json!({"state": "stopped"}),
+                        Err(error) => json!({"state": "failed", "error": error.to_string()}),
+                    };
+                    write_response(&mut connection, response).await?;
+                    return result;
+                }
+                result?;
+                return Err(error);
             }
-            let result = drain(&mut children, &mut logs).await;
-            *confirmed = children
-                .iter_mut()
-                .all(|child| matches!(child.process.try_wait(), Ok(Some(_))));
-            tokio::task::block_in_place(|| drop(listener));
-            drop(_lock);
-            if let Some(mut connection) = stop_connection {
-                let response = match &result {
-                    Ok(()) => json!({"state": "stopped"}),
-                    Err(error) => json!({"state": "failed", "error": error.to_string()}),
-                };
-                write_response(&mut connection, response).await?;
-                return result;
-            }
-            result?;
-            return Err(error);
-        }
-        println!("Domus ready: {origin}");
-        let (probe, worker) = if instance.is_some() {
-            let (probe, worker) = tokio::task::block_in_place(|| {
-                let probe = probe_info(&source)?;
-                let worker = if probe.worker {
-                    Some(
-                        source
-                            .open_store(crate::infrastructure::store::StoreOpenMode::ReadCurrent)?
-                            .source(),
-                    )
-                } else {
-                    None
-                };
-                Ok::<_, Error>((probe, worker))
-            })?;
-            let client = probe_client(&probe).await?;
-            (Some((probe, client)), worker)
-        } else {
-            (None, None)
         };
+        println!("Domus ready: {origin}");
         let mut readiness = None;
         let mut readiness_check = Box::pin(next_readiness(probe.clone(), worker.clone()));
         let mut tick = tokio::time::interval(Duration::from_millis(100));
@@ -808,13 +814,13 @@ async fn await_launch_permission(
     }
 }
 
-async fn await_startup(
-    startup: impl Future<Output = Result<()>>,
+async fn await_startup<T>(
+    startup: impl Future<Output = Result<T>>,
     listener: &mut ControlListener,
     stop: &crate::infrastructure::lifecycle::Lifecycle,
     stop_connection: &mut Option<ControlConnection>,
     instance: Option<&str>,
-) -> Result<()> {
+) -> Result<T> {
     tokio::pin!(startup);
     loop {
         tokio::select! {
@@ -1255,6 +1261,28 @@ mod tests {
             .await
             .map_err(|_| Error::Internal("startup stop client failed"))??;
         assert_eq!(response["state"], "stopped");
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn developer_startup_returns_initialization_failures_to_the_drain_path() -> Result<()> {
+        let fixture = crate::infrastructure::permissions::private_test_directory()?;
+        let configuration = fixture.path().join("config.json");
+        let mut listener = ControlListener::bind(&endpoint(&configuration)?)?;
+        let stop = crate::infrastructure::lifecycle::Lifecycle::controlled(|| Ok(()));
+        let mut stop_connection = None;
+        let startup = await_startup(
+            async { Err::<u8, _>(Error::Internal("injected readiness initialization failure")) },
+            &mut listener,
+            &stop,
+            &mut stop_connection,
+            None,
+        )
+        .await;
+        assert!(matches!(
+            startup,
+            Err(Error::Internal("injected readiness initialization failure"))
+        ));
         Ok(())
     }
 

@@ -282,7 +282,10 @@ generated library configuration activation, occupied-port startup failure,
 stop during startup, safe Restart, Stop and AppHost shutdown.
 It also injects a Cargo build failure before checking normal startup.
 Controlled delayed and failed control replies check that unconfirmed drain
-cannot release the lifecycle operation.
+cannot release the lifecycle operation. A delayed lifecycle operation also
+checks that readiness clears and native roles show **Stopping** before drain.
+The native owner confirms successful child exits; observed process handles
+check only that the old processes have exited.
 Successful fixture state is removed.
 Failed fixture state is retained for inspection. Check process ownership before
 removing it. Do not publish raw Aspire logs because they can contain login links.

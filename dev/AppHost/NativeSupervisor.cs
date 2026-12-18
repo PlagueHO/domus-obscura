@@ -7,13 +7,23 @@ internal sealed class NativeSupervisor(
     IResourceBuilder<RustAppResource> resource,
     NativeControl control,
     string instance,
+    NativeRole[] roles,
     ResourceNotificationService notifications) : IHostedLifecycleService
 {
   private readonly SemaphoreSlim operations = new(1, 1);
+  private readonly SemaphoreSlim publications = new(1, 1);
   private bool commandsWrapped;
   private bool launchRequested;
   private bool launchAuthorized;
+  private long lifecycleVersion;
+  private int normalDrainCount;
+  private volatile bool draining;
   private volatile bool stopping;
+
+  internal long LifecycleVersion => Interlocked.Read(ref lifecycleVersion);
+  internal int NormalDrainCount => Volatile.Read(ref normalDrainCount);
+  internal bool IsActive(long version) =>
+      !stopping && !draining && LifecycleVersion == version;
 
   public void BeforeStart()
   {
@@ -28,6 +38,8 @@ internal sealed class NativeSupervisor(
     }
     launchRequested = true;
     launchAuthorized = false;
+    Interlocked.Increment(ref lifecycleVersion);
+    draining = false;
     if (commandsWrapped)
     {
       return;
@@ -42,10 +54,8 @@ internal sealed class NativeSupervisor(
     {
       var original = resource.Resource.Annotations.OfType<ResourceCommandAnnotation>()
           .Single(command => command.Name == name);
-      resource.WithCommand(name, original.DisplayName, async context =>
-      {
-        await operations.WaitAsync(context.CancellationToken);
-        try
+      resource.WithCommand(name, original.DisplayName, context =>
+          RunOperationAsync(async () =>
         {
           if (stopping)
           {
@@ -59,12 +69,7 @@ internal sealed class NativeSupervisor(
           await DrainAsync();
 
           return await original.ExecuteCommand(context);
-        }
-        finally
-        {
-          operations.Release();
-        }
-      }, new CommandOptions { UpdateState = original.UpdateState });
+        }, context.CancellationToken), new CommandOptions { UpdateState = original.UpdateState });
     }
 
     commandsWrapped = true;
@@ -76,7 +81,7 @@ internal sealed class NativeSupervisor(
     // Without a grant, native startup cannot create API or worker children.
     if (launchAuthorized)
     {
-      await ConfirmDrainAsync(
+      var normal = await ConfirmDrainAsync(
           () => control.SendAsync($"stop:{instance}"),
           () =>
           {
@@ -84,11 +89,12 @@ internal sealed class NativeSupervisor(
                 && current.Snapshot.State?.Text is "Exited" or "Finished" or "FailedToStart";
             return (terminal, current?.Snapshot.ExitCode);
           });
+      if (normal) Interlocked.Increment(ref normalDrainCount);
     }
     launchRequested = false;
   }
 
-  internal static async Task ConfirmDrainAsync(
+  internal static async Task<bool> ConfirmDrainAsync(
       Func<Task<NativeControl.Reply>> stop,
       Func<(bool Terminal, int? ExitCode)> exit)
   {
@@ -102,7 +108,7 @@ internal sealed class NativeSupervisor(
           throw new InvalidOperationException("Native shutdown remains unconfirmed.");
         }
 
-        return;
+        return true;
       }
 
       var current = exit();
@@ -111,7 +117,7 @@ internal sealed class NativeSupervisor(
         // Exit 2 is the native failed-start contract: every child has confirmed exit.
         if (current.ExitCode is 0 or 2)
         {
-          return;
+          return current.ExitCode == 0;
         }
         throw new InvalidOperationException(
             "The Rust resource exited without confirmed native shutdown. Inspect retained state.");
@@ -124,7 +130,7 @@ internal sealed class NativeSupervisor(
 
   public async Task AuthorizeAsync()
   {
-    await operations.WaitAsync();
+    if (!await operations.WaitAsync(0)) return;
     try
     {
       if (stopping || !launchRequested || launchAuthorized) return;
@@ -147,6 +153,16 @@ internal sealed class NativeSupervisor(
   public async Task StoppingAsync(CancellationToken cancellationToken)
   {
     stopping = true;
+    try
+    {
+      await BeginDrainAsync();
+    }
+    catch (Exception)
+    {
+      Console.Error.WriteLine(
+          "Native shutdown is unconfirmed. AppHost cleanup is blocked. Inspect retained state.");
+      await Task.Delay(Timeout.InfiniteTimeSpan, CancellationToken.None);
+    }
     await operations.WaitAsync(CancellationToken.None);
     try
     {
@@ -165,6 +181,63 @@ internal sealed class NativeSupervisor(
     finally
     {
       operations.Release();
+    }
+  }
+
+  internal async Task<T> RunOperationAsync<T>(Func<Task<T>> operation, CancellationToken cancellationToken)
+  {
+    await operations.WaitAsync(cancellationToken);
+    try
+    {
+      await BeginDrainAsync();
+      var result = await operation();
+      Interlocked.Increment(ref lifecycleVersion);
+      draining = false;
+      return result;
+    }
+    finally
+    {
+      operations.Release();
+    }
+  }
+
+  private async Task BeginDrainAsync()
+  {
+    draining = true;
+    Interlocked.Increment(ref lifecycleVersion);
+    await publications.WaitAsync();
+    try
+    {
+      foreach (var role in roles)
+      {
+        await notifications.PublishUpdateAsync(role, snapshot => snapshot with
+        {
+          State = new ResourceStateSnapshot("Stopping", "info"),
+          Properties = [
+            new ResourcePropertySnapshot("role", role.Name),
+            new ResourcePropertySnapshot("lifecycle-owner", resource.Resource.Name),
+            new ResourcePropertySnapshot("readiness", "Stopping"),
+          ],
+        });
+      }
+    }
+    finally
+    {
+      publications.Release();
+    }
+  }
+
+  internal async Task PublishRoleAsync(
+      long version, NativeRole role, Func<CustomResourceSnapshot, CustomResourceSnapshot> update)
+  {
+    await publications.WaitAsync();
+    try
+    {
+      if (IsActive(version)) await notifications.PublishUpdateAsync(role, update);
+    }
+    finally
+    {
+      publications.Release();
     }
   }
 

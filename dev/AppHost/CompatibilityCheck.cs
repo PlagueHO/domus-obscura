@@ -16,6 +16,7 @@ internal static class CompatibilityCheck
     await CheckDrainBoundaryAsync();
     using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(10));
     var commands = app.Services.GetRequiredService<ResourceCommandService>();
+    var owner = app.Services.GetRequiredService<NativeSupervisor>();
     var stopped = false;
     await app.StartAsync(timeout.Token);
     try
@@ -62,6 +63,11 @@ internal static class CompatibilityCheck
           throw new InvalidOperationException("Frontend hot reload restarted a native process.");
         }
         await CheckFrontendRecoveryAsync(commands, notifications, origin, control, timeout.Token);
+        await CheckStoppingBoundaryAsync(
+            owner, app.Services.GetRequiredService<NativeStatus>(), notifications,
+            processes.Select(entry => entry.Role).Where(role => role != "supervisor").ToArray(),
+            timeout.Token);
+        await WaitForReadinessAsync(notifications, control, "ready", timeout.Token);
 
         var stale = await control.SendAsync($"stop:{Guid.NewGuid():N}");
         if (stale.Success)
@@ -71,12 +77,14 @@ internal static class CompatibilityCheck
 
         await CheckDuplicateAsync(root, configuration, timeout.Token);
         await CheckConfigurationAsync(configuration, origin, control, processes, timeout.Token);
-        await RequireNormalExitAsync(processes, timeout.Token);
+        await RequireExitedAsync(processes, timeout.Token);
         foreach (var (_, process) in processes) process.Dispose();
         processes = await WaitForProcessesAsync(control, timeout.Token);
         originalIds = processes.Select(entry => entry.Process.Id).ToHashSet();
+        var drains = owner.NormalDrainCount;
         await RequireCommandAsync(commands, "domus", KnownResourceCommands.RestartCommand, timeout.Token);
-        await RequireNormalExitAsync(processes, timeout.Token);
+        RequireNormalDrain(owner, drains);
+        await RequireExitedAsync(processes, timeout.Token);
         var restarted = await WaitForProcessesAsync(control, timeout.Token);
         try
         {
@@ -84,8 +92,10 @@ internal static class CompatibilityCheck
           {
             throw new InvalidOperationException("Restart reused an old native process.");
           }
+          drains = owner.NormalDrainCount;
           await RequireCommandAsync(commands, "domus", KnownResourceCommands.StopCommand, timeout.Token);
-          await RequireNormalExitAsync(restarted, timeout.Token);
+          RequireNormalDrain(owner, drains);
+          await RequireExitedAsync(restarted, timeout.Token);
         }
         finally
         {
@@ -98,15 +108,17 @@ internal static class CompatibilityCheck
         var shutdown = await WaitForProcessesAsync(control, timeout.Token);
         try
         {
+          drains = owner.NormalDrainCount;
           await app.StopAsync(CancellationToken.None);
           stopped = true;
-          await RequireNormalExitAsync(shutdown, timeout.Token);
+          RequireNormalDrain(owner, drains);
+          await RequireExitedAsync(shutdown, timeout.Token);
         }
         finally
         {
           foreach (var (_, process) in shutdown) process.Dispose();
         }
-        Console.WriteLine("Aspire restart, stop and AppHost shutdown drained every native child normally.");
+        Console.WriteLine("Aspire restart, stop and AppHost shutdown confirmed native drain and process exit.");
       }
       finally
       {
@@ -131,9 +143,13 @@ internal static class CompatibilityCheck
     await Task.Delay(TimeSpan.FromMilliseconds(300));
     if (drain.IsCompleted) throw new InvalidOperationException("Delayed drain was bypassed.");
     pending.SetResult(new NativeControl.Reply(true, stopped.RootElement.Clone()));
-    await drain;
-    await NativeSupervisor.ConfirmDrainAsync(
-        () => Task.FromResult(new NativeControl.Reply(false, default)), () => (true, 2));
+    if (!await drain) throw new InvalidOperationException("Confirmed normal drain was not recorded.");
+    if (await NativeSupervisor.ConfirmDrainAsync(
+        () => Task.FromResult(new NativeControl.Reply(false, default)), () => (true, 2)))
+      throw new InvalidOperationException("Failed startup was recorded as a normal drain.");
+    if (!await NativeSupervisor.ConfirmDrainAsync(
+        () => Task.FromResult(new NativeControl.Reply(false, default)), () => (true, 0)))
+      throw new InvalidOperationException("The owning process's normal exit was not recorded.");
     foreach (var reply in new[]
     {
       new NativeControl.Reply(false, default),
@@ -150,6 +166,40 @@ internal static class CompatibilityCheck
       if (!rejected) throw new InvalidOperationException("Unconfirmed drain was accepted.");
     }
     Console.WriteLine("Delayed drain waits; unconfirmed control and native exits block restart.");
+  }
+
+  private static async Task CheckStoppingBoundaryAsync(
+      NativeSupervisor owner, NativeStatus status, ResourceNotificationService notifications,
+      string[] roles, CancellationToken cancellationToken)
+  {
+    var healthContext = new Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckContext();
+    if ((await status.CheckHealthAsync(healthContext, cancellationToken)).Status
+        != Microsoft.Extensions.Diagnostics.HealthChecks.HealthStatus.Healthy)
+      throw new InvalidOperationException("Native readiness was not healthy before the drain check.");
+    var previousVersion = owner.LifecycleVersion;
+    var pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var operation = owner.RunOperationAsync(() => pending.Task, cancellationToken);
+    try
+    {
+      await owner.AuthorizeAsync().WaitAsync(TimeSpan.FromSeconds(1), cancellationToken);
+      await owner.PublishRoleAsync(previousVersion, new NativeRole(roles[0]), snapshot => snapshot with
+      {
+        State = new ResourceStateSnapshot("Ready", "info"),
+      });
+      await Task.Delay(TimeSpan.FromMilliseconds(1500), cancellationToken);
+      if (operation.IsCompleted
+          || (await status.CheckHealthAsync(healthContext, cancellationToken)).Status
+              == Microsoft.Extensions.Diagnostics.HealthChecks.HealthStatus.Healthy
+          || roles.Any(role => !notifications.TryGetCurrentState(role, out var state)
+              || state.Snapshot.State?.Text != "Stopping"))
+        throw new InvalidOperationException("Readiness or native roles remained active during drain.");
+    }
+    finally
+    {
+      pending.TrySetResult(true);
+      await operation;
+    }
+    Console.WriteLine("A delayed lifecycle operation clears readiness and publishes Stopping.");
   }
 
   private static async Task CheckTelemetryAsync(
@@ -282,8 +332,8 @@ internal static class CompatibilityCheck
       }
       await Task.Delay(TimeSpan.FromMilliseconds(200), cancellationToken);
     }
-    // The supervisor stays alive while its old API and worker drain.
-    await RequireNormalExitAsync(processes.Skip(1).ToList(), cancellationToken);
+    // A new ready revision is published only after the owner confirms a normal child drain.
+    await RequireExitedAsync(processes.Skip(1).ToList(), cancellationToken);
     processes[0].Process.Dispose();
     processes.RemoveAt(0);
     Console.WriteLine("The native owner activated generated library configuration after coordinated drain.");
@@ -317,16 +367,18 @@ internal static class CompatibilityCheck
     if (!result.Success) throw new InvalidOperationException($"The {resource} {name} command failed.");
   }
 
-  private static async Task RequireNormalExitAsync(
+  private static void RequireNormalDrain(NativeSupervisor owner, int previous)
+  {
+    if (owner.NormalDrainCount != previous + 1)
+      throw new InvalidOperationException("The native owner did not confirm a normal drain.");
+  }
+
+  private static async Task RequireExitedAsync(
       List<(string Role, Process Process)> processes, CancellationToken cancellationToken)
   {
-    foreach (var (role, process) in processes)
+    foreach (var (_, process) in processes)
     {
       await process.WaitForExitAsync(cancellationToken);
-      if (process.ExitCode != 0)
-      {
-        throw new InvalidOperationException($"The {role} exited abnormally: {process.ExitCode}.");
-      }
     }
   }
 
