@@ -58,7 +58,15 @@ fn contracts(check: bool) -> Result<(), Box<dyn Error>> {
 }
 
 fn require_version(program: &str, expected: &str) -> Result<(), Box<dyn Error>> {
-    let output = Command::new(program).arg("--version").output()?;
+    let output = Command::new(program)
+        .arg("--version")
+        .output()
+        .map_err(|error| {
+            std::io::Error::new(
+                error.kind(),
+                format!("could not run {program} --version: {error}"),
+            )
+        })?;
     let actual = String::from_utf8(output.stdout)?;
     if !output.status.success()
         || !actual
