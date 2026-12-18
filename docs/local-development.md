@@ -97,7 +97,9 @@ private application storage and is removed after the digest command.
 Open `https://localhost:8443`. Use the same hostname and port as `origin`.
 The application uses the real guarded API, not `frontend/local-test`.
 It serves the built browser files from `frontend/dist-app`.
-Rebuild and restart after frontend changes. The browser has a Component library.
+Rebuild and restart after frontend changes, or use the optional
+[Aspire development entry point](developer-workflow.md#aspire-local-development)
+for guarded hot reload. The browser has a Component library.
 
 Open **System** to inspect the Core application and Media > Music sections. The real file-backed HTTPS
 bootstrap supplies active and saved settings through

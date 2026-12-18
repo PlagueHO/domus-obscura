@@ -18,6 +18,30 @@ fn binary() -> Result<PathBuf, Box<dyn Error>> {
     Ok(path)
 }
 
+fn aspire_native() -> Result<PathBuf, Box<dyn Error>> {
+    prepare_aspire_native(binary, |missing| {
+        if missing {
+            super::run(&["build".into()])?;
+        }
+        super::cargo(&[
+            "build",
+            "--locked",
+            "--package",
+            "domus",
+            "--features",
+            "development-aspire",
+        ])
+    })
+}
+
+fn prepare_aspire_native(
+    binary: impl Fn() -> Result<PathBuf, Box<dyn Error>>,
+    build: impl FnOnce(bool) -> TaskResult,
+) -> Result<PathBuf, Box<dyn Error>> {
+    build(binary().is_err())?;
+    binary()
+}
+
 fn root() -> Result<PathBuf, Box<dyn Error>> {
     let root = env::var_os("DOMUS_DEV_ROOT")
         .map(PathBuf::from)
@@ -76,6 +100,107 @@ pub fn package(operation: &str, args: &[String]) -> TaskResult {
 
 pub fn run(args: &[String]) -> TaskResult {
     match args[0].as_str() {
+        "dev-aspire-doctor" => {
+            if args.len() != 1 {
+                return Err("dev-aspire-doctor takes no arguments.".into());
+            }
+            super::toolchains()?;
+            let directory = Path::new("dev").join("AppHost");
+            let pin: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(directory.join("global.json"))?)?;
+            let expected = pin["sdk"]["version"]
+                .as_str()
+                .ok_or("Missing AppHost SDK pin.")?;
+            let output = Command::new("dotnet")
+                .arg("--version")
+                .current_dir(directory)
+                .output()?;
+            if !output.status.success() || String::from_utf8(output.stdout)?.trim() != expected {
+                return Err("The exact AppHost .NET SDK pin must already be installed.".into());
+            }
+            let output = Command::new("aspire").arg("--version").output()?;
+            let actual = String::from_utf8(output.stdout)?;
+            if !output.status.success() || actual.trim().split('+').next() != Some("17.0.2") {
+                return Err("Aspire CLI 17.0.2 must already be installed.".into());
+            }
+            println!("AppHost prerequisites are available. No software was installed.");
+            Ok(())
+        }
+        "dev-aspire" | "dev-aspire-check" => {
+            run(&["dev-aspire-doctor".into()])?;
+            let native = aspire_native()?;
+            let fixture = if args[0] == "dev-aspire-check" {
+                if args.len() != 1 {
+                    return Err(
+                        "dev-aspire-check takes no arguments and uses generated state.".into(),
+                    );
+                }
+                super::cargo(&[
+                    "clippy",
+                    "--locked",
+                    "--workspace",
+                    "--all-targets",
+                    "--features",
+                    "development-aspire",
+                    "--",
+                    "-D",
+                    "warnings",
+                ])?;
+                Some(super::private_fixture::tempdir()?)
+            } else {
+                None
+            };
+            let configuration = match &fixture {
+                Some(fixture) => {
+                    let application = fixture.path().join("application");
+                    execute(
+                        Command::new(&native)
+                            .args(["developer-init", "--confirm-fresh"])
+                            .arg(&application),
+                    )?;
+                    let configuration = application.join("config.json");
+                    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+                    let port = listener.local_addr()?.port();
+                    let mut document: serde_json::Value =
+                        serde_json::from_slice(&std::fs::read(&configuration)?)?;
+                    document["listen"] = format!("127.0.0.1:{port}").into();
+                    document["origin"] = format!("http://127.0.0.1:{port}").into();
+                    std::fs::write(&configuration, serde_json::to_vec_pretty(&document)?)?;
+                    configuration
+                }
+                None => configuration(&args[1..])?,
+            };
+            let directory = Path::new("dev").join("AppHost");
+            let control_directory = super::private_fixture::tempdir()?;
+            let control = control_directory.path().join(if cfg!(windows) {
+                "domus-control.exe"
+            } else {
+                "domus-control"
+            });
+            std::fs::copy(native, &control)?;
+            let mut command = Command::new("aspire");
+            command
+                .args(["run", "--apphost", "AppHost.csproj"])
+                .current_dir(directory)
+                .env("DOMUS_ASPIRE_CONTROL", control)
+                .env("DOMUS_DEV_CONFIG", configuration);
+            if fixture.is_some() {
+                command.args(["--non-interactive", "--", "--compatibility-check"]);
+            }
+            super::native_jpeg::configure(&mut command)?;
+            let result = execute(&mut command);
+            if let Some(fixture) = fixture {
+                if result.is_err() {
+                    eprintln!(
+                        "Rust hosting check failed; generated state retained at {}",
+                        fixture.keep().display()
+                    );
+                } else {
+                    fixture.close()?;
+                }
+            }
+            result
+        }
         "dev-doctor" => {
             if args.len() != 1 {
                 return Err("dev-doctor takes no arguments.".into());
@@ -408,6 +533,34 @@ fn verify_docker_probe(probe: &serde_json::Value) -> TaskResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn developer_aspire_refreshes_existing_helpers_before_copying() -> TaskResult {
+        use std::cell::Cell;
+        for missing in [false, true] {
+            let refreshed = Cell::new(false);
+            let binary = || {
+                if missing && !refreshed.get() {
+                    Err("missing binary".into())
+                } else if refreshed.get() {
+                    Ok(PathBuf::from("current"))
+                } else {
+                    Ok(PathBuf::from("old"))
+                }
+            };
+            let result = prepare_aspire_native(binary, |was_missing| {
+                assert_eq!(was_missing, missing);
+                refreshed.set(true);
+                Ok(())
+            })?;
+            assert_eq!(result, PathBuf::from("current"));
+        }
+        assert!(
+            prepare_aspire_native(|| Ok(PathBuf::from("old")), |_| Err("build failed".into()))
+                .is_err()
+        );
+        Ok(())
+    }
 
     #[test]
     fn developer_docker_requires_confirmed_successful_stopped_containers() {

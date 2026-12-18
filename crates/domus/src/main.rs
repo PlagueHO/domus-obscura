@@ -1011,7 +1011,33 @@ fn number<T: std::str::FromStr>(value: &str) -> Result<T> {
 }
 
 fn main() -> ExitCode {
-    match run(&std::env::args().skip(1).collect::<Vec<_>>()) {
+    let args = std::env::args().skip(1).collect::<Vec<_>>();
+    if let [command, path, instance] = args.as_slice()
+        && command == "developer-aspire"
+    {
+        let runtime = match tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+        {
+            Ok(runtime) => runtime,
+            Err(error) => {
+                eprintln!("Developer runtime failed: {error}");
+                return ExitCode::from(2);
+            }
+        };
+        let (result, confirmed) = runtime.block_on(
+            domus::infrastructure::server::developer::run_aspire(Path::new(path), instance),
+        );
+        return match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::from(if confirmed { 2 } else { 1 })
+            }
+        };
+    }
+    match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");

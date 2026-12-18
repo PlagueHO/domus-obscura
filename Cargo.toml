@@ -21,11 +21,16 @@ cookie = "0.18.2"
 futures-util = "0.3.34"
 flate2 = "1.1.10"
 hyper-util = { version = "0.1.21", features = ["tokio"] }
+hyper = { version = "1.12.0", features = ["http1"] }
 httpdate = "1.0.3"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
 moxcms = { version = "0.8.1", default-features = false, features = ["lut"] }
 id3 = { version = "1.17.2", default-features = false, features = ["decode_picture"] }
 openidconnect = { version = "4.0.1", default-features = false }
+opentelemetry = { version = "0.33.1", default-features = false, features = ["trace", "logs", "metrics"] }
+opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace", "logs", "metrics"] }
+opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["trace", "logs", "metrics", "http-proto", "reqwest-blocking-client"] }
+opentelemetry-http = { version = "0.33.1", default-features = false, features = ["reqwest-blocking"] }
 png = "0.18.1"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "json", "form"] }
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }

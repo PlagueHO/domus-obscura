@@ -52,6 +52,10 @@ const LOGIN_COOKIE: &str = "__Host-domus-login";
 pub struct Api(Arc<Shared>);
 
 struct Shared {
+    #[cfg(feature = "development-aspire")]
+    development_telemetry: Option<Arc<super::development_telemetry::DevelopmentTelemetry>>,
+    #[cfg(feature = "development-aspire")]
+    development_assets: Option<super::development_assets::DevelopmentAssets>,
     browser: Option<super::browser::BrowserAssets>,
     local: Option<super::local_runtime::LocalRuntime>,
     production_worker: Option<super::production_worker::WorkerConfiguration>,
@@ -356,6 +360,10 @@ impl Api {
             .ok_or_else(|| Error::InvalidInput("API origin has no scheme".into()))?
             .into();
         Ok(Self(Arc::new(Shared {
+            #[cfg(feature = "development-aspire")]
+            development_telemetry: None,
+            #[cfg(feature = "development-aspire")]
+            development_assets: None,
             browser: None,
             local: None,
             production_worker: None,
@@ -714,6 +722,7 @@ impl Api {
                 "/api/discovery/releases/{id}/plans",
                 post(prepare_catalog_plan),
             )
+            .fallback(browser_development)
             .route_layer(middleware::from_fn_with_state(self.clone(), authenticated));
         Router::new()
             .route("/auth/login", get(login))
@@ -728,6 +737,38 @@ impl Api {
         Arc::get_mut(&mut self.0)
             .ok_or(Error::Internal("API already shared"))?
             .browser = Some(browser);
+        Ok(self)
+    }
+
+    #[cfg(feature = "development-aspire")]
+    pub(crate) fn with_development_telemetry(
+        mut self,
+        telemetry: super::development_telemetry::DevelopmentTelemetry,
+    ) -> Result<Self> {
+        Arc::get_mut(&mut self.0)
+            .ok_or(Error::Internal("API already shared"))?
+            .development_telemetry = Some(Arc::new(telemetry));
+        Ok(self)
+    }
+
+    #[cfg(feature = "development-aspire")]
+    pub(crate) async fn shutdown_development_telemetry(&self) -> Result<()> {
+        if let Some(telemetry) = self.0.development_telemetry.clone() {
+            tokio::task::spawn_blocking(move || telemetry.shutdown())
+                .await
+                .map_err(|_| Error::Internal("telemetry shutdown task failed"))??;
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "development-aspire")]
+    pub(crate) fn with_development_assets(
+        mut self,
+        assets: super::development_assets::DevelopmentAssets,
+    ) -> Result<Self> {
+        Arc::get_mut(&mut self.0)
+            .ok_or(Error::Internal("API already shared"))?
+            .development_assets = Some(assets);
         Ok(self)
     }
 
@@ -1169,6 +1210,14 @@ async fn prepare_catalog_plans(
 }
 
 async fn security(State(api): State<Api>, request: Request, next: Next) -> Response {
+    #[cfg(feature = "development-aspire")]
+    let trace = api.0.development_telemetry.as_ref().and_then(|telemetry| {
+        request
+            .extensions()
+            .get::<axum::extract::MatchedPath>()
+            .filter(|route| route.as_str().starts_with("/api/"))
+            .map(|route| telemetry.begin(request.method(), route.as_str()))
+    });
     let timeout = if matches!(
         request.uri().path(),
         "/api/local/source-search" | "/api/local/source-folder"
@@ -1221,6 +1270,11 @@ async fn security(State(api): State<Api>, request: Request, next: Next) -> Respo
             .headers_mut()
             .insert(header::CONNECTION, HeaderValue::from_static("close"));
     }
+    #[cfg(feature = "development-aspire")]
+    let development_policy = response
+        .extensions()
+        .get::<super::development_assets::ContentPolicy>()
+        .cloned();
     let headers = response.headers_mut();
     for (name, value) in [
         ("cache-control", "no-store"),
@@ -1234,11 +1288,19 @@ async fn security(State(api): State<Api>, request: Request, next: Next) -> Respo
     ] {
         headers.insert(name, HeaderValue::from_static(value));
     }
+    #[cfg(feature = "development-aspire")]
+    if let Some(policy) = development_policy {
+        headers.insert(header::CONTENT_SECURITY_POLICY, policy.0);
+    }
     if !api.0.plain_http {
         headers.insert(
             "strict-transport-security",
             HeaderValue::from_static("max-age=31536000"),
         );
+    }
+    #[cfg(feature = "development-aspire")]
+    if let (Some(telemetry), Some(trace)) = (&api.0.development_telemetry, trace) {
+        telemetry.finish(trace, response.status().as_u16());
     }
     response
 }
@@ -1541,18 +1603,44 @@ async fn logout(State(api): State<Api>, headers: HeaderMap) -> ApiResult<Respons
     Ok(response)
 }
 
-async fn browser_index(State(api): State<Api>) -> Response {
+async fn browser_index(State(api): State<Api>, request: Request) -> Response {
+    #[cfg(feature = "development-aspire")]
+    if let Some(assets) = &api.0.development_assets {
+        return assets.response(request).await;
+    }
+    let _ = request;
     if let Some(browser) = &api.0.browser {
         return browser.response("/");
     }
     browser_not_installed().await.into_response()
 }
 
-async fn browser_asset(State(api): State<Api>, Path(name): Path<String>) -> Response {
+async fn browser_asset(
+    State(api): State<Api>,
+    Path(name): Path<String>,
+    request: Request,
+) -> Response {
+    #[cfg(feature = "development-aspire")]
+    if let Some(assets) = &api.0.development_assets {
+        return assets.response(request).await;
+    }
+    let _ = request;
     match &api.0.browser {
         Some(browser) => browser.response(&format!("/assets/{name}")),
         None => browser_not_installed().await.into_response(),
     }
+}
+
+async fn browser_development(State(api): State<Api>, request: Request) -> Response {
+    #[cfg(feature = "development-aspire")]
+    if let Some(assets) = &api.0.development_assets {
+        if let Err(error) = api.identity(request.headers()).await {
+            return error.into_response();
+        }
+        return assets.response(request).await;
+    }
+    let _ = (api, request);
+    StatusCode::NOT_FOUND.into_response()
 }
 
 async fn local_status(
