@@ -78,8 +78,8 @@ if ($IsWindows -or $PSVersionTable.PSEdition -eq 'Desktop') {
             [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process')
         }
     }
-    # vcvars replaces PATH, so restore caller tools such as the pinned Aspire CLI.
-    $env:Path = Merge-ProcessPath -Primary $env:Path -Additional $inheritedPath
+    # Keep caller tools ahead of the longer MSVC PATH.
+    $env:Path = Merge-ProcessPath -Primary $inheritedPath -Additional $env:Path
 }
 Invoke-PinnedTask -Toolchain $toolchain -Arguments $TaskArgs
 exit $LASTEXITCODE
