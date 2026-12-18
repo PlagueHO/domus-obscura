@@ -93,6 +93,7 @@ builder.Services.AddSingleton(services => new NativeSupervisor(
     domus,
     control,
     instance,
+    roles.ToArray(),
     services.GetRequiredService<ResourceNotificationService>()));
 builder.Services.AddSingleton<IHostedService>(
     services => services.GetRequiredService<NativeSupervisor>());

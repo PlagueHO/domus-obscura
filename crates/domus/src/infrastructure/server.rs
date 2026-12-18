@@ -483,8 +483,15 @@ impl PreparedServer {
         eprintln!("API stopped accepting work; waiting for local operations and saved results");
         host.api.drain_local_operations().await?;
         #[cfg(feature = "development-aspire")]
-        host.api.shutdown_development_telemetry().await?;
+        finish_development_telemetry_shutdown(host.api.shutdown_development_telemetry()).await;
         result
+    }
+}
+
+#[cfg(feature = "development-aspire")]
+async fn finish_development_telemetry_shutdown(shutdown: impl Future<Output = Result<()>>) {
+    if let Err(error) = shutdown.await {
+        eprintln!("Dashboard telemetry shutdown failed: {error}");
     }
 }
 
@@ -686,6 +693,15 @@ async fn renewal_owner(
 mod tests {
     use super::*;
     use axum_server::accept::DefaultAcceptor;
+
+    #[cfg(feature = "development-aspire")]
+    #[tokio::test]
+    async fn dashboard_telemetry_shutdown_failure_does_not_fail_app_shutdown() {
+        let (): () = finish_development_telemetry_shutdown(async {
+            Err(Error::Internal("injected telemetry flush failure"))
+        })
+        .await;
+    }
 
     #[tokio::test]
     async fn single_user_http_serves_guarded_anonymous_api_without_tls()

@@ -13,11 +13,12 @@ internal sealed class NativeStatus(
     ResourceNotificationService notifications) : BackgroundService, IHealthCheck
 {
   private volatile bool ready;
+  private long readyVersion;
   private volatile string? readinessError;
 
   public Task<HealthCheckResult> CheckHealthAsync(
       HealthCheckContext context, CancellationToken cancellationToken = default) =>
-      Task.FromResult(ready
+      Task.FromResult(ready && owner.IsActive(Interlocked.Read(ref readyVersion))
           ? HealthCheckResult.Healthy("API revision, development assets and configured worker readiness confirmed.")
           : HealthCheckResult.Unhealthy(readinessError ?? "Native application readiness is not confirmed."));
 
@@ -26,11 +27,14 @@ internal sealed class NativeStatus(
     while (!stoppingToken.IsCancellationRequested)
     {
       await owner.AuthorizeAsync();
+      var version = owner.LifecycleVersion;
       var reply = await control.SendAsync("status");
-      var owned = reply.Success
+      var owned = owner.IsActive(version) && reply.Success
           && reply.Body.TryGetProperty("instance", out var reportedOwner)
           && reportedOwner.GetString() == instance;
       var nativeState = owned ? reply.Body.GetProperty("state").GetString() : null;
+      ready = false;
+      Interlocked.Exchange(ref readyVersion, version);
       ready = nativeState == "ready";
       readinessError = nativeState == "degraded"
           && reply.Body.TryGetProperty("readiness_error", out var error)
@@ -48,7 +52,7 @@ internal sealed class NativeStatus(
           };
       foreach (var role in roles)
       {
-        await notifications.PublishUpdateAsync(role, snapshot => snapshot with
+        await owner.PublishRoleAsync(version, role, snapshot => snapshot with
         {
           State = new ResourceStateSnapshot(state, state == "Failed" ? "error" : "info"),
           Properties = [
