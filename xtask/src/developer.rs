@@ -114,11 +114,25 @@ pub fn run(args: &[String]) -> TaskResult {
             let output = Command::new("dotnet")
                 .arg("--version")
                 .current_dir(directory)
-                .output()?;
+                .output()
+                .map_err(|error| {
+                    std::io::Error::new(
+                        error.kind(),
+                        format!("could not run dotnet --version: {error}"),
+                    )
+                })?;
             if !output.status.success() || String::from_utf8(output.stdout)?.trim() != expected {
                 return Err("The exact AppHost .NET SDK pin must already be installed.".into());
             }
-            let output = Command::new("aspire").arg("--version").output()?;
+            let output = Command::new("aspire")
+                .arg("--version")
+                .output()
+                .map_err(|error| {
+                    std::io::Error::new(
+                        error.kind(),
+                        format!("could not run aspire --version: {error}"),
+                    )
+                })?;
             let actual = String::from_utf8(output.stdout)?;
             if !output.status.success() || actual.trim().split('+').next() != Some("17.0.2") {
                 return Err("Aspire CLI 17.0.2 must already be installed.".into());
