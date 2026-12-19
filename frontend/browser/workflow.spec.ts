@@ -735,7 +735,9 @@ test("paused questions keep answer and recovery separate", async ({ page }) => {
   await page.getByRole("button", { name: "Pause at a safe boundary", exact: true }).click();
   await page.getByRole("button", { name: "Refresh request", exact: true }).click();
   await expect(page.getByText("Action required:", { exact: false })).toBeVisible();
-  await page.getByRole("link", { name: "Open the saved decision", exact: true }).click();
+  const decisionLink = page.getByRole("link", { name: "Open the saved decision", exact: true });
+  await expect(decisionLink).toHaveAttribute("href", /#\/inbox\/\d+$/);
+  await decisionLink.click();
   await expect(page.getByRole("heading", { name: /Decision #/ })).toBeVisible();
   await expect(page.getByText("Nothing is", { exact: false }).first()).toBeVisible();
   const questionId = page.url().split("/").at(-1);
