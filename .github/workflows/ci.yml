@@ -90,7 +90,13 @@ jobs:
       - name: Check connected Aspire lifecycle and hot reload
         if: runner.os == 'Windows'
         shell: pwsh
-        run: .\dev.ps1 dev-aspire-check
+        run: |
+          $tools = Join-Path $env:RUNNER_TEMP 'domus-aspire-cli'
+          $env:Path = $tools + ';' + $env:Path
+          if (-not (Get-Command aspire -ErrorAction SilentlyContinue)) {
+            throw 'The installed Aspire CLI is not available on PATH.'
+          }
+          .\dev.ps1 dev-aspire-check
       - name: Check Linux packaging helpers and unit syntax
         if: runner.os == 'Linux'
         run: python3 packaging/linux/package-check.py --self-test
