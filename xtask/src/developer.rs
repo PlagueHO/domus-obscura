@@ -7,6 +7,10 @@ use std::process::Stdio;
 
 type TaskResult = Result<(), Box<dyn Error>>;
 
+fn aspire_cli() -> std::ffi::OsString {
+    env::var_os("DOMUS_ASPIRE_CLI").unwrap_or_else(|| "aspire".into())
+}
+
 fn binary() -> Result<PathBuf, Box<dyn Error>> {
     let path = env::current_dir()?
         .join("target")
@@ -124,7 +128,7 @@ pub fn run(args: &[String]) -> TaskResult {
             if !output.status.success() || String::from_utf8(output.stdout)?.trim() != expected {
                 return Err("The exact AppHost .NET SDK pin must already be installed.".into());
             }
-            let output = Command::new("aspire")
+            let output = Command::new(aspire_cli())
                 .arg("--version")
                 .output()
                 .map_err(|error| {
@@ -192,7 +196,7 @@ pub fn run(args: &[String]) -> TaskResult {
                 "domus-control"
             });
             std::fs::copy(native, &control)?;
-            let mut command = Command::new("aspire");
+            let mut command = Command::new(aspire_cli());
             command
                 .args(["run", "--apphost", "AppHost.csproj"])
                 .current_dir(directory)
