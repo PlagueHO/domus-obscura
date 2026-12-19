@@ -217,7 +217,7 @@ internal static class CompatibilityCheck
     {
       for (var attempt = 0; ; attempt++)
       {
-        var start = new ProcessStartInfo("aspire")
+        var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOMUS_ASPIRE_CLI") ?? "aspire")
         {
           WorkingDirectory = root,
           UseShellExecute = false,
