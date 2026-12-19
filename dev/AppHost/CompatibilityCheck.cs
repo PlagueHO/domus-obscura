@@ -22,7 +22,8 @@ internal static class CompatibilityCheck
     try
     {
       FailBuild = true;
-      await RequireCommandAsync(commands, "domus", KnownResourceCommands.StartCommand, timeout.Token);
+      await commands.ExecuteCommandAsync(
+          "domus", KnownResourceCommands.StartCommand, timeout.Token);
       var notifications = app.Services.GetRequiredService<ResourceNotificationService>();
       while (true)
       {
