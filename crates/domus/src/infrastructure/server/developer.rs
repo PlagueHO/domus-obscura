@@ -86,7 +86,7 @@ struct ManagedChild {
 }
 
 impl ManagedChild {
-    fn start(role: &'static str, path: &Path, revision: &str) -> Result<Self> {
+    fn start(role: &'static str, path: &Path, revision: &str, aspire: bool) -> Result<Self> {
         let mut command = Command::new(std::env::current_exe()?);
         command
             .env("DOMUS_NATIVE_SUPERVISED", "1")
@@ -97,6 +97,12 @@ impl ManagedChild {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if aspire {
+            command.env("DOMUS_ASPIRE_ACTIVE", "1");
+        } else {
+            command.env_remove("DOMUS_ASPIRE_ACTIVE");
+            command.env_remove("DOMUS_ASPIRE_VITE");
+        }
         for (name, _) in std::env::vars_os() {
             let key = name.to_string_lossy();
             if key == "GH_TOKEN" || key.starts_with("COPILOT_GH_ACCOUNT_") {
@@ -251,11 +257,15 @@ async fn drain(children: &mut [ManagedChild], logs: &mut VecDeque<String>) -> Re
     }
 }
 
-async fn verify_browser(source: &ConfigurationService) -> Result<()> {
-    verify_probe(tokio::task::block_in_place(|| probe_info(source))?).await
+async fn verify_browser(source: &ConfigurationService, development: bool) -> Result<()> {
+    verify_probe_for(
+        tokio::task::block_in_place(|| probe_info(source))?,
+        development,
+    )
+    .await
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Probe {
     origin: String,
@@ -316,7 +326,10 @@ pub fn remote_probe_info(path: &Path) -> Result<Probe> {
 }
 
 pub async fn verify_probe(probe: Probe) -> Result<()> {
-    use sha2::{Digest, Sha256};
+    verify_probe_for(probe, false).await
+}
+
+async fn probe_client(probe: &Probe) -> Result<reqwest::Client> {
     crate::infrastructure::tls::initialize_crypto()?;
     let url = reqwest::Url::parse(&probe.origin)
         .map_err(|_| Error::InvalidInput("invalid developer origin".into()))?;
@@ -348,13 +361,37 @@ pub async fn verify_probe(probe: Probe) -> Result<()> {
             reqwest::Certificate::from_pem(certificate.as_bytes()).map_err(probe_error)?,
         );
     }
-    let client = builder.build().map_err(probe_error)?;
-    let html = request_bytes(&client, &probe.origin, "/").await?;
-    if format!("{:x}", Sha256::digest(html)) != probe.browser_sha256 {
+    builder.build().map_err(probe_error)
+}
+
+async fn verify_assets(client: &reqwest::Client, probe: &Probe, development: bool) -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let html = request_bytes(client, &probe.origin, "/").await?;
+    let matches = if development {
+        let html = String::from_utf8_lossy(&html);
+        html.contains("domus-development")
+            && html.contains("connected-app")
+            && html.contains("/@vite/client")
+            && !request_bytes(client, &probe.origin, "/main.tsx")
+                .await?
+                .is_empty()
+            && !request_bytes(client, &probe.origin, "/@vite/client")
+                .await?
+                .is_empty()
+    } else {
+        format!("{:x}", Sha256::digest(html)) == probe.browser_sha256
+    };
+    if !matches {
         return Err(Error::Conflict(
             "served browser differs from selected built assets".into(),
         ));
     }
+    Ok(())
+}
+
+async fn verify_probe_for(probe: Probe, development: bool) -> Result<()> {
+    let client = probe_client(&probe).await?;
+    verify_assets(&client, &probe, development).await?;
     let session: Value =
         serde_json::from_slice(&request_bytes(&client, &probe.origin, "/api/session").await?)?;
     if session["object_id"] != "_anonymous" {
@@ -376,8 +413,12 @@ pub async fn verify_probe(probe: Probe) -> Result<()> {
             let status: Value = serde_json::from_slice(
                 &request_bytes(&client, &probe.origin, "/api/local/status").await?,
             )?;
-            if status["worker"]["online"] == true
-                && status["worker"]["active_revision"] == probe.revision
+            if worker_ready(
+                status["worker"]["online"] == true,
+                status["worker"]["active_revision"].as_str(),
+                &probe.revision,
+            )
+            .is_ok()
             {
                 break;
             }
@@ -390,6 +431,44 @@ pub async fn verify_probe(probe: Probe) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn worker_ready(online: bool, revision: Option<&str>, expected: &str) -> Result<()> {
+    if online && revision == Some(expected) {
+        Ok(())
+    } else {
+        Err(Error::Conflict(
+            "worker heartbeat does not confirm the selected revision".into(),
+        ))
+    }
+}
+
+async fn next_readiness(
+    probe: Option<(Probe, reqwest::Client)>,
+    worker: Option<crate::infrastructure::store::StoreSource>,
+) -> Result<()> {
+    match probe {
+        Some((probe, client)) => {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            verify_assets(&client, &probe, true).await?;
+            if let Some(worker) = worker {
+                tokio::task::spawn_blocking(move || {
+                    let store =
+                        worker.open(crate::infrastructure::store::StoreOpenMode::ReadCurrent)?;
+                    let status = store.worker_status(1)?;
+                    worker_ready(
+                        status.online,
+                        status.active_revision.as_deref(),
+                        &probe.revision,
+                    )
+                })
+                .await
+                .map_err(|_| Error::Internal("worker readiness task failed"))??;
+            }
+            Ok(())
+        }
+        None => std::future::pending().await,
+    }
 }
 
 async fn request_bytes(client: &reqwest::Client, origin: &str, resource: &str) -> Result<Vec<u8>> {
@@ -425,6 +504,41 @@ fn probe_error(error: reqwest::Error) -> Error {
 
 /// Run in the foreground. Stop/restart commands never terminate saved PIDs.
 pub async fn run(path: &Path) -> Result<()> {
+    run_owned(path, None, &mut true).await
+}
+
+/// Return confirmed child exit separately from success so AppHost can release a failed startup.
+/// A panic or unconfirmed process wait must never produce the safe-failure exit code.
+pub async fn run_aspire(path: &Path, instance: &str) -> (Result<()>, bool) {
+    if !cfg!(feature = "development-aspire") {
+        return (
+            Err(Error::InvalidInput(
+                "build with development-aspire before Aspire startup".into(),
+            )),
+            true,
+        );
+    }
+    if !valid_instance(instance) {
+        return (
+            Err(Error::InvalidInput("invalid AppHost instance".into())),
+            true,
+        );
+    }
+    let mut confirmed = true;
+    let result = run_owned(path, Some(instance), &mut confirmed).await;
+    (result, confirmed)
+}
+
+fn valid_instance(instance: &str) -> bool {
+    instance.len() == 32 && instance.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn stop_matches(command: &str, instance: Option<&str>) -> bool {
+    command == "stop"
+        || instance.is_some_and(|instance| command.strip_prefix("stop:") == Some(instance))
+}
+
+async fn run_owned(path: &Path, instance: Option<&str>, confirmed: &mut bool) -> Result<()> {
     let (source, validation) = tokio::task::block_in_place(|| {
         let source = ConfigurationService::open(path)?;
         let validation = source.validate_saved()?;
@@ -447,13 +561,24 @@ pub async fn run(path: &Path) -> Result<()> {
     let mut children = Vec::new();
     let mut logs = VecDeque::new();
     let stop = crate::infrastructure::lifecycle::Lifecycle::foreground();
+    if let Some(instance) = instance
+        && !await_launch_permission(&mut listener, &stop, instance).await?
+    {
+        return Ok(());
+    }
     let mut stop_connection = None;
     let mut origin = source.active.origin.clone();
     let mut source = source;
     loop {
         let mut primary_change = None;
         let startup = async {
-            children.push(ManagedChild::start("api", path, source.active_revision())?);
+            *confirmed = false;
+            children.push(ManagedChild::start(
+                "api",
+                path,
+                source.active_revision(),
+                instance.is_some(),
+            )?);
             children
                 .last_mut()
                 .ok_or(Error::Internal("API child missing"))?
@@ -464,6 +589,7 @@ pub async fn run(path: &Path) -> Result<()> {
                     "worker",
                     path,
                     source.active_revision(),
+                    instance.is_some(),
                 )?);
                 children
                     .last_mut()
@@ -471,38 +597,79 @@ pub async fn run(path: &Path) -> Result<()> {
                     .wait_ready(&mut logs)
                     .await?;
             }
-            verify_browser(&source).await
+            verify_browser(&source, instance.is_some()).await?;
+            let (probe, worker) = if instance.is_some() {
+                let (probe, worker) = tokio::task::block_in_place(|| {
+                    let probe = probe_info(&source)?;
+                    let worker = if probe.worker {
+                        Some(
+                            source
+                                .open_store(
+                                    crate::infrastructure::store::StoreOpenMode::ReadCurrent,
+                                )?
+                                .source(),
+                        )
+                    } else {
+                        None
+                    };
+                    Ok::<_, Error>((probe, worker))
+                })?;
+                let client = probe_client(&probe).await?;
+                (Some((probe, client)), worker)
+            } else {
+                (None, None)
+            };
+            Ok((probe, worker))
         };
-        let startup = await_startup(startup, &mut listener, &stop, &mut stop_connection).await;
-        if let Err(error) = startup {
-            if stop_connection.is_none() {
-                eprintln!("Developer startup failed: {error}");
+        let startup = await_startup(
+            startup,
+            &mut listener,
+            &stop,
+            &mut stop_connection,
+            instance,
+        )
+        .await;
+        let (probe, worker) = match startup {
+            Ok(context) => context,
+            Err(error) => {
+                if stop_connection.is_none() {
+                    eprintln!("Developer startup failed: {error}");
+                }
+                let result = drain(&mut children, &mut logs).await;
+                *confirmed = children
+                    .iter_mut()
+                    .all(|child| matches!(child.process.try_wait(), Ok(Some(_))));
+                tokio::task::block_in_place(|| drop(listener));
+                drop(_lock);
+                if let Some(mut connection) = stop_connection {
+                    let response = match &result {
+                        Ok(()) => json!({"state": "stopped"}),
+                        Err(error) => json!({"state": "failed", "error": error.to_string()}),
+                    };
+                    write_response(&mut connection, response).await?;
+                    return result;
+                }
+                result?;
+                return Err(error);
             }
-            let result = drain(&mut children, &mut logs).await;
-            tokio::task::block_in_place(|| drop(listener));
-            drop(_lock);
-            if let Some(mut connection) = stop_connection {
-                let response = match &result {
-                    Ok(()) => json!({"state": "stopped"}),
-                    Err(error) => json!({"state": "failed", "error": error.to_string()}),
-                };
-                write_response(&mut connection, response).await?;
-                return result;
-            }
-            result?;
-            return Err(error);
-        }
+        };
         println!("Domus ready: {origin}");
+        let mut readiness = None;
+        let mut readiness_check = Box::pin(next_readiness(probe.clone(), worker.clone()));
         let mut tick = tokio::time::interval(Duration::from_millis(100));
         let mut backup_tick = tokio::time::interval(Duration::from_secs(1));
         let outcome = async { loop {
         tokio::select! {
             stopped = stop.stopped() => break stopped.map_err(Error::from),
+            result = &mut readiness_check => {
+                readiness = result.err().map(|error| error.to_string());
+                readiness_check = Box::pin(next_readiness(probe.clone(), worker.clone()));
+            }
             connection = listener.accept() => {
                 let mut connection = match connection { Ok(value) => value, Err(error) => break Err(error) };
                 let request = tokio::time::timeout(Duration::from_secs(5), read_command(&mut connection)).await;
                 match request {
-                    Ok(Ok(command)) if command == "stop" => {
+                    Ok(Ok(command)) if stop_matches(&command, instance) => {
                         stop_connection = Some(connection);
                         break Ok(());
                     }
@@ -512,8 +679,12 @@ pub async fn run(path: &Path) -> Result<()> {
                             Err(error) => (false, Some(error.to_string())),
                         };
                         reply_to_control(&mut connection, json!({
-                            "state": if matches { "ready" } else { "configuration_changed" },
+                            "state": if !matches { "configuration_changed" }
+                                else if readiness.is_some() { "degraded" } else { "ready" },
                             "inspection_error": inspection_error,
+                            "readiness_error": readiness,
+                            "supervisor_pid": std::process::id(),
+                            "instance": instance,
                             "saved_configuration_matches": matches, "origin": source.active.origin,
                             "revision": source.active_revision(),
                             "processes": children.iter().map(|child| json!({
@@ -568,8 +739,17 @@ pub async fn run(path: &Path) -> Result<()> {
         }
     }}.await;
         let result = drain(&mut children, &mut logs).await.and(outcome);
+        *confirmed = children
+            .iter_mut()
+            .all(|child| matches!(child.process.try_wait(), Ok(Some(_))));
         if let Some(id) = primary_change {
             result?;
+            if worker.is_some() {
+                // The SQLite selection fence must close before publishing a new storage selection.
+                let _ = (&mut readiness_check).await;
+            }
+            drop(readiness_check);
+            drop(worker);
             children.clear();
             source = tokio::task::block_in_place(|| source.activate_stopped_primary(id))?;
             origin.clone_from(&source.active.origin);
@@ -588,12 +768,59 @@ pub async fn run(path: &Path) -> Result<()> {
     }
 }
 
-async fn await_startup(
-    startup: impl Future<Output = Result<()>>,
+/// AppHost records a grant before sending it. No grant means Cargo is safe to cancel.
+async fn await_launch_permission(
+    listener: &mut ControlListener,
+    stop: &crate::infrastructure::lifecycle::Lifecycle,
+    instance: &str,
+) -> Result<bool> {
+    loop {
+        let mut connection = tokio::select! {
+            stopped = stop.stopped() => {
+                stopped?;
+                return Ok(false);
+            }
+            connection = listener.accept() => connection?,
+        };
+        let command =
+            tokio::time::timeout(Duration::from_secs(5), read_command(&mut connection)).await;
+        match command {
+            Ok(Ok(command)) if command.strip_prefix("start:") == Some(instance) => {
+                write_response(&mut connection, json!({"state": "starting"})).await?;
+                return Ok(true);
+            }
+            Ok(Ok(command)) if stop_matches(&command, Some(instance)) => {
+                write_response(&mut connection, json!({"state": "stopped"})).await?;
+                return Ok(false);
+            }
+            Ok(Ok(command)) if command == "status" => {
+                reply_to_control(
+                    &mut connection,
+                    json!({
+                        "state": "awaiting_start",
+                        "instance": instance,
+                    }),
+                )
+                .await;
+            }
+            _ => {
+                reply_to_control(
+                    &mut connection,
+                    json!({"error": "invalid or timed-out local launch command"}),
+                )
+                .await;
+            }
+        }
+    }
+}
+
+async fn await_startup<T>(
+    startup: impl Future<Output = Result<T>>,
     listener: &mut ControlListener,
     stop: &crate::infrastructure::lifecycle::Lifecycle,
     stop_connection: &mut Option<ControlConnection>,
-) -> Result<()> {
+    instance: Option<&str>,
+) -> Result<T> {
     tokio::pin!(startup);
     loop {
         tokio::select! {
@@ -608,7 +835,7 @@ async fn await_startup(
                         Duration::from_secs(5),
                         read_command(&mut connection),
                     ).await;
-                    if matches!(request, Ok(Ok(command)) if command == "stop") {
+                    if matches!(request, Ok(Ok(command)) if stop_matches(&command, instance)) {
                         *stop_connection = Some(connection);
                         return Err(Error::Conflict("developer startup stopped before readiness".into()));
                     }
@@ -646,10 +873,10 @@ fn endpoint(path: &Path) -> Result<PathBuf> {
 async fn read_command(stream: &mut (impl AsyncRead + Unpin)) -> Result<String> {
     let mut bytes = Vec::new();
     BufReader::new(stream)
-        .take(32)
+        .take(64)
         .read_until(b'\n', &mut bytes)
         .await?;
-    if !bytes.ends_with(b"\n") || bytes.len() > 32 {
+    if !bytes.ends_with(b"\n") || bytes.len() > 64 {
         return Err(Error::InvalidInput("invalid local control request".into()));
     }
     String::from_utf8(bytes[..bytes.len() - 1].to_vec())
@@ -682,7 +909,11 @@ fn primary_change_id(command: &str) -> Option<i64> {
 }
 
 pub async fn control(path: &Path, command: &str) -> Result<Value> {
-    if !["stop", "status", "logs"].contains(&command) && primary_change_id(command).is_none() {
+    if !["stop", "status", "logs"].contains(&command)
+        && primary_change_id(command).is_none()
+        && !command.strip_prefix("stop:").is_some_and(valid_instance)
+        && !command.strip_prefix("start:").is_some_and(valid_instance)
+    {
         return Err(Error::InvalidInput(
             "unknown local control operation".into(),
         ));
@@ -867,6 +1098,39 @@ impl Drop for ControlListener {
 mod tests {
     use super::*;
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn developer_apphost_requires_its_exact_launch_permission() -> Result<()> {
+        for operation in ["start", "stop"] {
+            let fixture = crate::infrastructure::permissions::private_test_directory()?;
+            let configuration = fixture.path().join("config.json");
+            let mut listener = ControlListener::bind(&endpoint(&configuration)?)?;
+            let stop = crate::infrastructure::lifecycle::Lifecycle::controlled(|| Ok(()));
+            let client_configuration = configuration.clone();
+            let instance = "0123456789abcdef0123456789abcdef";
+            let client = tokio::spawn(async move {
+                let status = control(&client_configuration, "status").await?;
+                assert_eq!(status["state"], "awaiting_start");
+                assert_eq!(status["instance"], instance);
+                assert!(
+                    control(
+                        &client_configuration,
+                        "start:11111111111111111111111111111111"
+                    )
+                    .await
+                    .is_err()
+                );
+                control(&client_configuration, &format!("{operation}:{instance}")).await
+            });
+            let granted = await_launch_permission(&mut listener, &stop, instance).await?;
+            assert_eq!(granted, operation == "start");
+            let reply = client
+                .await
+                .map_err(|_| Error::Internal("launch client failed"))??;
+            assert_eq!(reply["state"], if granted { "starting" } else { "stopped" });
+        }
+        Ok(())
+    }
+
     #[test]
     fn developer_logs_discard_oversized_lines_without_closing_the_stream() {
         for length in [LINE_BYTES, LINE_BYTES + 1, LINE_BYTES * 3] {
@@ -932,7 +1196,7 @@ mod tests {
     async fn developer_control_rejects_incomplete_and_oversized_commands() -> Result<()> {
         for input in [
             b"stop".as_slice(),
-            b"0123456789012345678901234567890123\n",
+            b"01234567890123456789012345678901230123456789012345678901234567890123\n",
             b"\xff\n",
         ] {
             let mut reader = input;
@@ -956,6 +1220,20 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn developer_owned_stop_rejects_another_or_missing_apphost_instance() {
+        let instance = "0123456789abcdef0123456789abcdef";
+        assert!(stop_matches(&format!("stop:{instance}"), Some(instance)));
+        assert!(!stop_matches(
+            "stop:ffffffffffffffffffffffffffffffff",
+            Some(instance)
+        ));
+        assert!(!stop_matches(&format!("stop:{instance}"), None));
+        assert!(stop_matches("stop", Some(instance)));
+        assert!(!valid_instance("0123"));
+        assert!(!valid_instance("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"));
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn developer_control_stop_interrupts_pending_startup() -> Result<()> {
         let fixture = crate::infrastructure::permissions::private_test_directory()?;
@@ -970,6 +1248,7 @@ mod tests {
             &mut listener,
             &stop,
             &mut stop_connection,
+            None,
         )
         .await;
         assert!(startup.is_err());
@@ -982,6 +1261,28 @@ mod tests {
             .await
             .map_err(|_| Error::Internal("startup stop client failed"))??;
         assert_eq!(response["state"], "stopped");
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn developer_startup_returns_initialization_failures_to_the_drain_path() -> Result<()> {
+        let fixture = crate::infrastructure::permissions::private_test_directory()?;
+        let configuration = fixture.path().join("config.json");
+        let mut listener = ControlListener::bind(&endpoint(&configuration)?)?;
+        let stop = crate::infrastructure::lifecycle::Lifecycle::controlled(|| Ok(()));
+        let mut stop_connection = None;
+        let startup = await_startup(
+            async { Err::<u8, _>(Error::Internal("injected readiness initialization failure")) },
+            &mut listener,
+            &stop,
+            &mut stop_connection,
+            None,
+        )
+        .await;
+        assert!(matches!(
+            startup,
+            Err(Error::Internal("injected readiness initialization failure"))
+        ));
         Ok(())
     }
 
@@ -1006,6 +1307,123 @@ mod tests {
                 .is_err()
             );
         }
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn developer_live_readiness_tracks_assets_and_worker_without_api_polling() -> Result<()> {
+        use crate::infrastructure::store::Store;
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+        };
+        const REVISION: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        const OLD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let assets = Arc::new(AtomicBool::new(true));
+        let asset_state = assets.clone();
+        let api_calls = Arc::new(AtomicUsize::new(0));
+        let counted_api = api_calls.clone();
+        let app = axum::Router::new()
+            .route(
+                "/",
+                axum::routing::get(move || {
+                    let available = asset_state.load(Ordering::Relaxed);
+                    async move {
+                        if available {
+                            (
+                                axum::http::StatusCode::OK,
+                                "domus-development connected-app /@vite/client",
+                            )
+                        } else {
+                            (axum::http::StatusCode::BAD_GATEWAY, "")
+                        }
+                    }
+                }),
+            )
+            .route("/main.tsx", axum::routing::get(|| async { "module" }))
+            .route("/@vite/client", axum::routing::get(|| async { "module" }))
+            .route(
+                "/api/session",
+                axum::routing::get(|| async { axum::Json(json!({"object_id": "_anonymous"})) }),
+            )
+            .route(
+                "/api/system/configuration",
+                axum::routing::get(|| async { axum::Json(json!({"active_revision": REVISION})) }),
+            )
+            .route(
+                "/api/local/status",
+                axum::routing::get(|| async {
+                    axum::Json(json!({"worker": {"online": true, "active_revision": REVISION}}))
+                }),
+            )
+            .layer(axum::middleware::from_fn(
+                move |request: axum::extract::Request, next: axum::middleware::Next| {
+                    let api_calls = counted_api.clone();
+                    async move {
+                        if request.uri().path().starts_with("/api/") {
+                            api_calls.fetch_add(1, Ordering::Relaxed);
+                        }
+                        next.run(request).await
+                    }
+                },
+            ));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let probe = Probe {
+            origin: format!("http://{}", listener.local_addr()?),
+            revision: REVISION.into(),
+            worker: true,
+            certificate: None,
+            browser_sha256: String::new(),
+        };
+        let server = tokio::spawn(async move { axum::serve(listener, app).await });
+        verify_probe_for(probe.clone(), true).await?;
+        assert_eq!(api_calls.load(Ordering::Relaxed), 3);
+        let live = (probe.clone(), probe_client(&probe).await?);
+        let fixture = crate::infrastructure::permissions::private_test_directory()?;
+        let database = fixture.path().join("state.sqlite");
+        let source = tokio::task::spawn_blocking(move || {
+            let mut store = Store::open(&database)?;
+            store.start_worker_host("readiness-test", REVISION)?;
+            Ok::<_, Error>(store.source())
+        })
+        .await
+        .map_err(|_| Error::Internal("worker readiness fixture failed"))??;
+        next_readiness(Some(live.clone()), Some(source.clone())).await?;
+        assets.store(false, Ordering::Relaxed);
+        assert!(
+            next_readiness(Some(live.clone()), Some(source.clone()))
+                .await
+                .is_err()
+        );
+        assets.store(true, Ordering::Relaxed);
+        let stale = source.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut store = stale.open(crate::infrastructure::store::StoreOpenMode::Current)?;
+            store.start_worker_host("readiness-test", OLD)?;
+            Ok::<_, Error>(())
+        })
+        .await
+        .map_err(|_| Error::Internal("worker readiness fixture failed"))??;
+        assert!(
+            next_readiness(Some(live), Some(source.clone()))
+                .await
+                .is_err()
+        );
+        tokio::task::spawn_blocking(move || {
+            let mut store = source.open(crate::infrastructure::store::StoreOpenMode::Current)?;
+            let host = store.start_worker_host("readiness-test", REVISION)?;
+            store.heartbeat_worker(&host, true)?;
+            assert!(store.worker_status(1)?.stopping);
+            Ok::<_, Error>(())
+        })
+        .await
+        .map_err(|_| Error::Internal("worker readiness fixture failed"))??;
+        assert!(worker_ready(false, Some(REVISION), REVISION).is_err());
+        assert!(worker_ready(true, Some(OLD), REVISION).is_err());
+        assert!(worker_ready(true, Some(REVISION), REVISION).is_ok());
+        assert_eq!(api_calls.load(Ordering::Relaxed), 3);
+        server.abort();
+        let _ = server.await;
         Ok(())
     }
 

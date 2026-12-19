@@ -13,6 +13,19 @@ $selection = $ast.Find({
 }, $false)
 if (-not $selection) { throw 'Pinned toolchain selection function is missing.' }
 . ([scriptblock]::Create($selection.Extent.Text))
+$pathMerge = $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -eq 'Merge-ProcessPath'
+}, $false)
+if (-not $pathMerge) { throw 'MSVC environment path preservation is missing.' }
+. ([scriptblock]::Create($pathMerge.Extent.Text))
+$mergedPath = Merge-ProcessPath `
+    -Primary 'C:\MSVC\bin;C:\Windows\System32' `
+    -Additional 'C:\tools\aspire;C:\windows\system32;C:\pnpm'
+if ($mergedPath -cne 'C:\MSVC\bin;C:\Windows\System32;C:\tools\aspire;C:\pnpm') {
+    throw "Caller PATH entries were not preserved without duplicates: $mergedPath"
+}
 
 function rustup {
     param([Parameter(ValueFromRemainingArguments = $true)][string[]] $CommandArgs)

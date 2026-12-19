@@ -1,11 +1,15 @@
 use std::env;
 use std::error::Error;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::process::Stdio;
 
 type TaskResult = Result<(), Box<dyn Error>>;
+
+fn aspire_cli() -> std::ffi::OsString {
+    env::var_os("DOMUS_ASPIRE_CLI").unwrap_or_else(|| "aspire".into())
+}
 
 fn binary() -> Result<PathBuf, Box<dyn Error>> {
     let path = env::current_dir()?
@@ -16,6 +20,30 @@ fn binary() -> Result<PathBuf, Box<dyn Error>> {
         return Err("Build the real application with the build task first.".into());
     }
     Ok(path)
+}
+
+fn aspire_native() -> Result<PathBuf, Box<dyn Error>> {
+    prepare_aspire_native(binary, |missing| {
+        if missing {
+            super::run(&["build".into()])?;
+        }
+        super::cargo(&[
+            "build",
+            "--locked",
+            "--package",
+            "domus",
+            "--features",
+            "development-aspire",
+        ])
+    })
+}
+
+fn prepare_aspire_native(
+    binary: impl Fn() -> Result<PathBuf, Box<dyn Error>>,
+    build: impl FnOnce(bool) -> TaskResult,
+) -> Result<PathBuf, Box<dyn Error>> {
+    build(binary().is_err())?;
+    binary()
 }
 
 fn root() -> Result<PathBuf, Box<dyn Error>> {
@@ -43,6 +71,94 @@ fn configuration(args: &[String]) -> Result<PathBuf, Box<dyn Error>> {
         return Err("The developer configuration path must be absolute.".into());
     }
     Ok(path)
+}
+
+fn private_check_binary(native: &Path, root: &Path) -> Result<PathBuf, Box<dyn Error>> {
+    let directory = root.join("bin");
+    std::fs::create_dir(&directory)?;
+    super::private_fixture::directory(&directory)?;
+    let executable = directory.join(native.file_name().ok_or("native executable name missing")?);
+    let mut executable_size = 0;
+    copy_private_file(
+        native,
+        &executable,
+        512 * 1024 * 1024,
+        512 * 1024 * 1024,
+        &mut executable_size,
+    )?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700))?;
+    }
+
+    let source = Path::new("frontend").join("dist-app");
+    if !std::fs::symlink_metadata(&source)?.file_type().is_dir() {
+        return Err("built browser assets must be a regular directory".into());
+    }
+    let browser = directory.join("browser");
+    std::fs::create_dir(&browser)?;
+    super::private_fixture::directory(&browser)?;
+    let assets = source.join("assets");
+    if !std::fs::symlink_metadata(&assets)?.file_type().is_dir() {
+        return Err("built browser assets must contain a regular assets directory".into());
+    }
+    let target_assets = browser.join("assets");
+    std::fs::create_dir(&target_assets)?;
+    super::private_fixture::directory(&target_assets)?;
+
+    let mut total = 0;
+    copy_private_file(
+        &source.join("index.html"),
+        &browser.join("index.html"),
+        65_536,
+        16 * 1024 * 1024,
+        &mut total,
+    )?;
+    for (count, entry) in std::fs::read_dir(assets)?.enumerate() {
+        let entry = entry?;
+        if !entry.file_type()?.is_file() || count >= 127 {
+            return Err("browser assets must contain at most 127 regular files".into());
+        }
+        copy_private_file(
+            &entry.path(),
+            &target_assets.join(entry.file_name()),
+            8 * 1024 * 1024,
+            16 * 1024 * 1024,
+            &mut total,
+        )?;
+    }
+    Ok(executable)
+}
+
+fn copy_private_file(
+    source: &Path,
+    target: &Path,
+    maximum: u64,
+    total_maximum: u64,
+    total: &mut u64,
+) -> Result<(), Box<dyn Error>> {
+    let metadata = std::fs::symlink_metadata(source)?;
+    let remaining = total_maximum
+        .checked_sub(*total)
+        .ok_or("generated files exceed their total size limit")?;
+    let limit = maximum.min(remaining);
+    if !metadata.file_type().is_file() || metadata.len() > limit {
+        return Err("generated file is not regular or exceeds its size limit".into());
+    }
+    let mut input = std::fs::File::open(source)?;
+    let mut output = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(target)?;
+    let copied = std::io::copy(&mut Read::by_ref(&mut input).take(limit + 1), &mut output)?;
+    if copied > limit {
+        return Err("generated file exceeds its size limit".into());
+    }
+    *total = (*total)
+        .checked_add(copied)
+        .ok_or("generated browser assets size overflow")?;
+    Ok(())
 }
 
 fn execute(command: &mut Command) -> TaskResult {
@@ -76,6 +192,122 @@ pub fn package(operation: &str, args: &[String]) -> TaskResult {
 
 pub fn run(args: &[String]) -> TaskResult {
     match args[0].as_str() {
+        "dev-aspire-doctor" => {
+            if args.len() != 1 {
+                return Err("dev-aspire-doctor takes no arguments.".into());
+            }
+            super::toolchains()?;
+            let directory = Path::new("dev").join("AppHost");
+            let pin: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(directory.join("global.json"))?)?;
+            let expected = pin["sdk"]["version"]
+                .as_str()
+                .ok_or("Missing AppHost SDK pin.")?;
+            let output = Command::new("dotnet")
+                .arg("--version")
+                .current_dir(directory)
+                .output()
+                .map_err(|error| {
+                    std::io::Error::new(
+                        error.kind(),
+                        format!("could not run dotnet --version: {error}"),
+                    )
+                })?;
+            if !output.status.success() || String::from_utf8(output.stdout)?.trim() != expected {
+                return Err("The exact AppHost .NET SDK pin must already be installed.".into());
+            }
+            let output = Command::new(aspire_cli())
+                .arg("--version")
+                .output()
+                .map_err(|error| {
+                    std::io::Error::new(
+                        error.kind(),
+                        format!("could not run aspire --version: {error}"),
+                    )
+                })?;
+            let actual = String::from_utf8(output.stdout)?;
+            if !output.status.success() || actual.trim().split('+').next() != Some("17.0.2") {
+                return Err("Aspire CLI 17.0.2 must already be installed.".into());
+            }
+            println!("AppHost prerequisites are available. No software was installed.");
+            Ok(())
+        }
+        "dev-aspire" | "dev-aspire-check" => {
+            run(&["dev-aspire-doctor".into()])?;
+            let native = aspire_native()?;
+            let fixture = if args[0] == "dev-aspire-check" {
+                if args.len() != 1 {
+                    return Err(
+                        "dev-aspire-check takes no arguments and uses generated state.".into(),
+                    );
+                }
+                super::cargo(&[
+                    "clippy",
+                    "--locked",
+                    "--workspace",
+                    "--all-targets",
+                    "--features",
+                    "development-aspire",
+                    "--",
+                    "-D",
+                    "warnings",
+                ])?;
+                Some(super::private_fixture::tempdir()?)
+            } else {
+                None
+            };
+            let configuration = match &fixture {
+                Some(fixture) => {
+                    let application = fixture.path().join("application");
+                    let check_binary = private_check_binary(&native, fixture.path())?;
+                    execute(
+                        Command::new(check_binary)
+                            .args(["developer-init", "--confirm-fresh"])
+                            .arg(&application),
+                    )?;
+                    let configuration = application.join("config.json");
+                    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+                    let port = listener.local_addr()?.port();
+                    let mut document: serde_json::Value =
+                        serde_json::from_slice(&std::fs::read(&configuration)?)?;
+                    document["listen"] = format!("127.0.0.1:{port}").into();
+                    document["origin"] = format!("http://127.0.0.1:{port}").into();
+                    std::fs::write(&configuration, serde_json::to_vec_pretty(&document)?)?;
+                    configuration
+                }
+                None => configuration(&args[1..])?,
+            };
+            let directory = Path::new("dev").join("AppHost");
+            let control_directory = super::private_fixture::tempdir()?;
+            let control = control_directory.path().join(if cfg!(windows) {
+                "domus-control.exe"
+            } else {
+                "domus-control"
+            });
+            std::fs::copy(native, &control)?;
+            let mut command = Command::new(aspire_cli());
+            command
+                .args(["run", "--apphost", "AppHost.csproj"])
+                .current_dir(directory)
+                .env("DOMUS_ASPIRE_CONTROL", control)
+                .env("DOMUS_DEV_CONFIG", configuration);
+            if fixture.is_some() {
+                command.args(["--non-interactive", "--", "--compatibility-check"]);
+            }
+            super::native_jpeg::configure(&mut command)?;
+            let result = execute(&mut command);
+            if let Some(fixture) = fixture {
+                if result.is_err() {
+                    eprintln!(
+                        "Rust hosting check failed; generated state retained at {}",
+                        fixture.keep().display()
+                    );
+                } else {
+                    fixture.close()?;
+                }
+            }
+            result
+        }
         "dev-doctor" => {
             if args.len() != 1 {
                 return Err("dev-doctor takes no arguments.".into());
@@ -408,6 +640,34 @@ fn verify_docker_probe(probe: &serde_json::Value) -> TaskResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn developer_aspire_refreshes_existing_helpers_before_copying() -> TaskResult {
+        use std::cell::Cell;
+        for missing in [false, true] {
+            let refreshed = Cell::new(false);
+            let binary = || {
+                if missing && !refreshed.get() {
+                    Err("missing binary".into())
+                } else if refreshed.get() {
+                    Ok(PathBuf::from("current"))
+                } else {
+                    Ok(PathBuf::from("old"))
+                }
+            };
+            let result = prepare_aspire_native(binary, |was_missing| {
+                assert_eq!(was_missing, missing);
+                refreshed.set(true);
+                Ok(())
+            })?;
+            assert_eq!(result, PathBuf::from("current"));
+        }
+        assert!(
+            prepare_aspire_native(|| Ok(PathBuf::from("old")), |_| Err("build failed".into()))
+                .is_err()
+        );
+        Ok(())
+    }
 
     #[test]
     fn developer_docker_requires_confirmed_successful_stopped_containers() {

@@ -620,7 +620,8 @@ mod tests {
     }
 
     #[test]
-    fn media_adapter_write_collision_checks_are_bounded_and_reject_changed_parents() -> Result<()> {
+    fn media_adapter_write_name_checks_are_bounded_and_do_not_replace_concurrent_targets()
+    -> Result<()> {
         let mut fixture = Fixture::new()?;
         fixture.selection.writable_roots.push("library".into());
         let media = fixture
@@ -641,9 +642,10 @@ mod tests {
         };
         assert!(matches!(session.dispatch(&adapter, request.clone())?,
             Response::CheckingName { checked } if checked == MAX_PAGE as u64));
-        std::fs::write(media.join("concurrent.flac"), [7])?;
+        std::fs::write(media.join("new-album"), [7])?;
         assert!(session.dispatch(&adapter, request).is_err());
-        assert!(!media.join("new-album").exists());
+        assert_eq!(std::fs::read(media.join("new-album"))?, [7]);
+        std::fs::remove_file(media.join("new-album"))?;
         let root = lease(session.dispatch(&adapter, fixture.request()?)?)?;
         let request = Request::CreateDirectory {
             parent: root.clone(),

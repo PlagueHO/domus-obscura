@@ -131,6 +131,199 @@ System policy commands remain gated by the current read-only flag.
 Use the [operator maintenance boundary](operator-guide.md#stop-and-exclude-all-state-users)
 for migrations, backups, recovery, and external configuration changes.
 
+## Aspire local development
+
+Aspire runs the real connected application, not the sample-data harness.
+The C# AppHost uses the official Rust hosting integration to run Cargo.
+The native Rust supervisor still owns the API and configured worker.
+Vite provides React and CSS hot reload through the guarded Rust listener.
+Production hosting and the existing native commands do not change.
+
+### Prerequisites and entry point
+
+Use the repository Rust, Node.js, pnpm, CMake and native JPEG prerequisites.
+The AppHost additionally requires .NET SDK `10.0.403` and Aspire CLI `17.0.2`.
+The SDK pin applies only to `dev/AppHost`. Its roll-forward policy is disabled.
+The AppHost pins `Aspire.Hosting.AppHost` to `17.0.2` and
+`Aspire.Hosting.Rust` to `17.0.2-preview.1.26615.6`.
+The official Rust package is a preview, not a stable Rust integration.
+Its exact transitive dependencies are locked in `packages.lock.json`.
+No launcher installs tools, browsers or certificates.
+
+Select an already approved local configuration. The Aspire launcher builds the
+ordinary application when its native helper is missing and refreshes the private
+helper on every launch. Run `dev-build` after pulling changes to static assets:
+
+```powershell
+$env:DOMUS_DEV_CONFIG = 'D:\DomusDev\application\config.json'
+.\dev.ps1 dev-aspire-doctor
+.\dev.ps1 dev-build
+.\dev.ps1 dev-aspire
+```
+
+On Linux:
+
+```sh
+export DOMUS_DEV_CONFIG="$HOME/domus-development/application/config.json"
+cargo task dev-aspire-doctor
+cargo task dev-build
+cargo task dev-aspire
+```
+
+`DOMUS_DEV_ROOT` selects the same default configuration as the native commands.
+An absolute configuration argument also works with `dev-aspire`.
+The launcher checks the exact tool pins and passively validates configuration.
+It rejects production authentication mode. Startup itself can migrate SQLite
+and activate configured services, so retained-state startup still needs approval.
+Fresh setup, live providers, existing-library writes and trust changes remain
+separate actions.
+
+The launcher prepares native dependencies before AppHost starts.
+`AddRustApp` runs the locked Cargo build with `development-aspire`.
+Build output and role-prefixed API/worker console output appear under **domus**.
+The launcher copies the built native control binary into private temporary
+storage. This keeps status and drain commands available while Cargo replaces
+its output binary. Do not start AppHost directly with `dotnet run`.
+
+### Dashboard, editing and shutdown
+
+Open the dashboard login link printed by Aspire. Treat that link as a secret.
+Dashboard, resource service and authenticated telemetry receivers bind only to
+`127.0.0.1`, on ports `18888` through `18891`. Vite receives a separate
+loopback port. Do not enable anonymous dashboard or telemetry access.
+Open the application URL on **domus**, not the Vite endpoint on **frontend**.
+HTTPS configurations keep their existing certificates and validation rules.
+
+**api** and the optional **worker** are observed native roles.
+They have no independent lifecycle controls. **Ready** requires the API session,
+active configuration revision, development assets and configured worker heartbeat.
+The AppHost refreshes these checks while running. **Degraded** means a dependency
+failed after startup; inspect the role's readiness property for the reason.
+**Starting**, **Stopping**, **Stopped** and **Failed** are separate states.
+
+Edit connected React or CSS source while the application runs. Vite updates the
+browser without restarting Rust. The Rust listener retains peer, Host, Origin,
+session and command CSRF checks. Only development assets and the exact HMR
+WebSocket path pass to Vite. Cookies and bearer credentials are not forwarded.
+Arbitrary Vite filesystem requests are blocked. The two exact exceptions are
+Vite's installed environment module and the shared `OutputPreview.tsx` component.
+The development content policy uses per-response nonces and permits Vite's
+local blob worker. Ordinary static content policy is unchanged.
+
+After a Rust edit, select **Restart** on **domus**. It first drains the worker,
+then the API. Only confirmed shutdown permits Cargo to rebuild and restart.
+Before creating native children, the supervisor waits for a launch permission
+through its private control channel. This lets Aspire cancel a Cargo build
+without interrupting application work. A failed build can be stopped and retried.
+Use **Stop** on **domus**, or Ctrl+C in the AppHost terminal, for the same drain.
+Do not terminate Cargo, the API or worker independently.
+Launch-owned stop requests cannot stop a different supervisor.
+Approved library-folder activation remains inside the native supervisor.
+
+On Windows, `aspire stop` from another terminal stops the selected AppHost and
+its launching process tree. If `dev-aspire` is running in the foreground, that
+terminal can return exit code `1` even when Aspire records a clean exit and
+native drain succeeds. Prefer Ctrl+C in the foreground terminal. To keep the
+dashboard and its launching terminal open, use **Stop** on **domus** instead.
+
+An unconfirmed shutdown blocks restart and AppHost cleanup.
+Native exit code `2` means startup failed after every child exit was confirmed.
+Other unexpected native exits do not prove a safe drain.
+Inspect native logs and retained state before recovery. Do not force-kill
+processes, delete stable locks or start a second AppHost to bypass this condition.
+If Vite fails, assets return an explicit error and native readiness becomes
+**Degraded**. The API does not silently serve an old bundle. Restart **frontend**,
+then reload the application; readiness recovers automatically.
+If a loopback port is occupied, identify its owner instead of stopping an
+unrelated process. Change dashboard ports only as a reviewed local launch change.
+
+### Request telemetry
+
+The optional Rust feature exports request spans, correlated structured logs,
+`domus.http.server.requests` and `http.server.request.duration` under **api**.
+Use **Traces**, **Structured logs** and **Metrics** in the dashboard.
+The duration metric uses seconds with the
+[OpenTelemetry HTTP histogram boundaries](https://opentelemetry.io/docs/specs/semconv/http/http-metrics/#metric-httpserverrequestduration),
+starting at five milliseconds. Dashboard percentiles are bucket estimates,
+not exact request timings. Only declared API route templates, bounded
+methods and response status codes are recorded. Request bodies, raw URLs,
+queries, headers, account identities, media metadata and native paths are excluded.
+Console build output is separate from this structured telemetry.
+Workers provide observed status and role-prefixed console logs, not request spans.
+
+The OTLP exporter accepts only the authenticated IPv4 loopback HTTP/protobuf
+receiver supplied by Aspire. Signal-specific environment settings cannot redirect
+exports or replace the approved authentication header. Queues and export batches
+are bounded. Each export has a three-second timeout and does not retry.
+Shutdown requests a five-second flush for each provider.
+Normal non-Aspire runs do not activate telemetry or Vite.
+
+The pinned CLI can also read dashboard telemetry:
+
+```powershell
+aspire otel spans api --apphost dev\AppHost\AppHost.csproj --limit 10
+aspire otel logs api --apphost dev\AppHost\AppHost.csproj --limit 10
+```
+
+### Isolated checks and evidence
+
+```powershell
+.\dev.ps1 dev-aspire-check
+.\dev.ps1 test --package domus --lib --features development-aspire development_
+```
+
+On Linux, use the same task arguments with `cargo task`.
+The generated check uses fresh private temporary state and disabled providers.
+It copies built browser assets into the private fixture, so asset permission
+checks do not depend on checkout ACLs.
+It uses an installed Playwright Chromium, or installed Edge on Windows.
+It does not install a browser or use the sample-data harness.
+It checks real React and CSS hot reload, preserved component state, same-origin
+API guards, native process continuity, live Vite readiness and recovery, duplicate ownership, stale-owner rejection,
+generated library configuration activation, occupied-port startup failure,
+stop during startup, safe Restart, Stop and AppHost shutdown.
+It also injects a Cargo build failure before checking normal startup.
+Controlled delayed and failed control replies check that unconfirmed drain
+cannot release the lifecycle operation. A delayed lifecycle operation also
+checks that readiness clears and native roles show **Stopping** before drain.
+The native owner confirms successful child exits; observed process handles
+check only that the old processes have exited.
+Successful fixture state is removed.
+Failed fixture state is retained for inspection. Check process ownership before
+removing it. Do not publish raw Aspire logs because they can contain login links.
+
+Windows has local connected hot-reload, configuration activation, Vite recovery,
+Cargo build-failure recovery, occupied-port failure and normal lifecycle evidence.
+An external Windows `aspire stop` was reproduced: the foreground launcher exited
+with code `1` while Aspire recorded exit `0`, native drain succeeded and
+`aspire ps` found no remaining AppHost.
+The generated Windows check also passed after removing the native helper. The
+launcher rebuilt the ordinary application and then completed the integration.
+The telemetry check generates its own session request and reports bounded,
+redacted CLI diagnostics if dashboard signals are unavailable.
+The full repository check passed with `RUST_TEST_THREADS=2`.
+Ordinary startup, folder-picker and backup-library browser checks passed at
+desktop and narrow widths.
+The authenticated dashboard received real request spans and structured logs.
+Its Metrics screen showed the request counter increase by 12 after 12 generated
+session requests. The duration table showed P50/P90/P99 observations after a
+safe Rust restart and 20 further requests. This check found and corrected the
+SDK's default histogram boundaries, which grouped fast requests into a
+five-second bucket. The corrected table showed five-millisecond estimates,
+with one ten-millisecond P99 estimate. The receiver regression now checks the
+exported duration boundaries. All five focused development tests passed again.
+Authenticated trace/log/metric export also has a local receiver regression test.
+The CI workflow configures the same AppHost and generated checks on Windows and
+Linux. Configuration is not proof of a successful remote run.
+Native Linux execution remains unverified.
+Controlled replies do not replace a real delayed-work shutdown fault test.
+This feature is local developer tooling, not deployment or complete V1 acceptance.
+
+Sources: [Rust hosting](https://aspire.dev/integrations/frameworks/rust/rust-host/),
+[pinned Rust package](https://www.nuget.org/packages/Aspire.Hosting.Rust/17.0.2-preview.1.26615.6),
+[Aspire 17 project SDK change](https://aspire.dev/diagnostics/aspire012/),
+and [Rust OpenTelemetry](https://opentelemetry.io/docs/languages/rust/).
+
 ### Configure library folders in Settings
 
 Open **System settings > Library folders**. Select the **Edit primary folder**

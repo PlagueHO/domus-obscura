@@ -5,7 +5,15 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+development-aspire = ["dep:hyper", "dep:opentelemetry", "dep:opentelemetry_sdk", "dep:opentelemetry-otlp", "dep:opentelemetry-http", "reqwest/blocking", "axum/matched-path"]
+
 [dependencies]
+hyper = { workspace = true, optional = true }
+opentelemetry = { workspace = true, optional = true }
+opentelemetry_sdk = { workspace = true, optional = true }
+opentelemetry-otlp = { workspace = true, optional = true }
+opentelemetry-http = { workspace = true, optional = true }
 native-file-security = { path = "../native-file-security" }
 native-sqlite = { path = "../native-sqlite" }
 axum.workspace = true

@@ -24,3 +24,6 @@ frontend/test-results/
 frontend/playwright-report/
 infra/*.local.bicepparam
 infra/*.json.local
+/dev/AppHost/bin/
+/dev/AppHost/obj/
+/dev/AppHost/.aspire/

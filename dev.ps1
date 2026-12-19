@@ -28,6 +28,18 @@ function Get-PinnedRustToolchain {
     return $toolchain
 }
 
+function Merge-ProcessPath {
+    param([string] $Primary, [string] $Additional)
+    $entries = [System.Collections.Generic.List[string]]::new()
+    $seen = [System.Collections.Generic.HashSet[string]]::new(
+        [System.StringComparer]::OrdinalIgnoreCase
+    )
+    foreach ($entry in @($Primary, $Additional) -split ';') {
+        if ($entry -and $seen.Add($entry)) { $entries.Add($entry) }
+    }
+    return $entries -join ';'
+}
+
 Set-Location -LiteralPath $PSScriptRoot
 if ($TaskArgs.Count -eq 0) { throw 'Select a developer task.' }
 $pin = [regex]::Match(
@@ -58,6 +70,7 @@ if ($IsWindows -or $PSVersionTable.PSEdition -eq 'Desktop') {
     }
     if (-not $vcvars) { throw 'A complete x64 MSVC build environment was not found.' }
     $env:Path = $installer + ';' + $env:Path
+    $inheritedPath = $env:Path
     $environment = & $env:ComSpec /d /c "call `"$vcvars`" >nul && set"
     if ($LASTEXITCODE -ne 0) { throw 'MSVC environment setup failed.' }
     foreach ($entry in $environment) {
@@ -65,6 +78,8 @@ if ($IsWindows -or $PSVersionTable.PSEdition -eq 'Desktop') {
             [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process')
         }
     }
+    # vcvars replaces PATH, so restore caller tools such as the pinned Aspire CLI.
+    $env:Path = Merge-ProcessPath -Primary $env:Path -Additional $inheritedPath
 }
 Invoke-PinnedTask -Toolchain $toolchain -Arguments $TaskArgs
 exit $LASTEXITCODE

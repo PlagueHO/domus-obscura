@@ -62,6 +62,43 @@ jobs:
           name: browser-results-${{ runner.os }}-${{ github.sha }}
           path: frontend/test-results
           if-no-files-found: error
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          global-json-file: dev/AppHost/global.json
+      - name: Install pinned Aspire CLI for isolated CI checks
+        shell: pwsh
+        run: |
+          $tools = Join-Path $env:RUNNER_TEMP 'domus-aspire-cli'
+          dotnet tool install Aspire.Cli --version 17.0.2 --tool-path $tools
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned Aspire CLI installation failed.' }
+          $tools >> $env:GITHUB_PATH
+      - name: Check pinned AppHost restore and formatting
+        working-directory: dev/AppHost
+        shell: pwsh
+        run: |
+          dotnet restore --locked-mode
+          if ($LASTEXITCODE -ne 0) { throw 'Locked AppHost restore failed.' }
+          dotnet format whitespace --verify-no-changes --no-restore
+          if ($LASTEXITCODE -ne 0) { throw 'AppHost formatting failed.' }
+          dotnet build --no-restore
+          if ($LASTEXITCODE -ne 0) { throw 'AppHost build failed.' }
+      - name: Check development-only Rust boundaries
+        run: cargo task test --lib --features development-aspire development_
+      - name: Check connected Aspire lifecycle and hot reload
+        if: runner.os == 'Linux'
+        run: cargo task dev-aspire-check
+      - name: Check connected Aspire lifecycle and hot reload
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $tools = Join-Path $env:RUNNER_TEMP 'domus-aspire-cli'
+          $env:Path = $tools + ';' + $env:Path
+          $aspire = Get-Command aspire -ErrorAction SilentlyContinue
+          if (-not $aspire) {
+            throw 'The installed Aspire CLI is not available on PATH.'
+          }
+          $env:DOMUS_ASPIRE_CLI = $aspire.Path
+          .\dev.ps1 dev-aspire-check
       - name: Check Linux packaging helpers and unit syntax
         if: runner.os == 'Linux'
         run: python3 packaging/linux/package-check.py --self-test

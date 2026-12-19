@@ -133,8 +133,11 @@ where
     let acceptor = axum_server::tls_rustls::RustlsAcceptor::new(config);
     let mut server = axum_server::from_tcp(listener)?
         .acceptor(ConnectionLimit::new(acceptor))
-        .http1_only()
         .handle(handle);
+    #[cfg(not(feature = "development-aspire"))]
+    {
+        server = server.http1_only();
+    }
     configure_http_limits(server.http_builder());
     server
         .serve(router.into_make_service_with_connect_info::<C>())
@@ -158,8 +161,11 @@ pub async fn serve_plain_listener(
     listener.set_nonblocking(true)?;
     let mut server = axum_server::from_tcp(listener)?
         .acceptor(ConnectionLimit::new(axum_server::accept::DefaultAcceptor))
-        .http1_only()
         .handle(handle);
+    #[cfg(not(feature = "development-aspire"))]
+    {
+        server = server.http1_only();
+    }
     configure_http_limits(server.http_builder());
     server
         .serve(router.into_make_service_with_connect_info::<SocketAddr>())
@@ -169,6 +175,11 @@ pub async fn serve_plain_listener(
 fn configure_http_limits(
     builder: &mut hyper_util::server::conn::auto::Builder<hyper_util::rt::TokioExecutor>,
 ) {
+    #[cfg(feature = "development-aspire")]
+    {
+        // axum-server's HTTP-version shortcut disables upgrades; retain HTTP/1 in Hyper itself.
+        *builder = builder.clone().http1_only();
+    }
     builder
         .http1()
         .max_headers(64)
@@ -310,6 +321,17 @@ impl PreparedServer {
         };
         let cache = store.cache();
         let database_source = store.source();
+        #[cfg(feature = "development-aspire")]
+        let aspire = std::env::var("DOMUS_ASPIRE_ACTIVE").as_deref() == Ok("1");
+        #[cfg(feature = "development-aspire")]
+        if aspire
+            && (matches!(configuration.environment, Environment::Production)
+                || std::env::var("DOMUS_NATIVE_SUPERVISED").as_deref() != Ok("1"))
+        {
+            return Err(Error::InvalidInput(
+                "Aspire assets require supervised local development".into(),
+            ));
+        }
         let mut api = match configuration.environment {
             Environment::SingleUser => {
                 Api::single_user(&configuration.origin, store, configuration.services.clone())?
@@ -349,6 +371,26 @@ impl PreparedServer {
         };
         api = api.with_system_settings_read_only(configuration.system_settings_read_only)?;
         api = api.with_shared_configuration(configuration_source.clone())?;
+        #[cfg(feature = "development-aspire")]
+        if aspire {
+            let target = std::env::var("DOMUS_ASPIRE_VITE")
+                .map_err(|_| Error::InvalidInput("Aspire Vite origin is missing".into()))?;
+            let vite_modules = std::env::var("DOMUS_ASPIRE_VITE_MODULES").map_err(|_| {
+                Error::InvalidInput("Aspire Vite module selection is missing".into())
+            })?;
+            api =
+                api.with_development_assets(super::development_assets::DevelopmentAssets::new(
+                    &target,
+                    &configuration.origin,
+                    serde_json::from_str(&vite_modules)?,
+                )?)?;
+            let telemetry = tokio::task::spawn_blocking(
+                super::development_telemetry::DevelopmentTelemetry::new,
+            )
+            .await
+            .map_err(|_| Error::Internal("telemetry initialization task failed"))??;
+            api = api.with_development_telemetry(telemetry)?;
+        }
         if let Some(worker) = configuration.production_worker.clone() {
             api = api.with_production_worker(worker)?;
         }
@@ -440,7 +482,16 @@ impl PreparedServer {
         handle.shutdown();
         eprintln!("API stopped accepting work; waiting for local operations and saved results");
         host.api.drain_local_operations().await?;
+        #[cfg(feature = "development-aspire")]
+        finish_development_telemetry_shutdown(host.api.shutdown_development_telemetry()).await;
         result
+    }
+}
+
+#[cfg(feature = "development-aspire")]
+async fn finish_development_telemetry_shutdown(shutdown: impl Future<Output = Result<()>>) {
+    if let Err(error) = shutdown.await {
+        eprintln!("Dashboard telemetry shutdown failed: {error}");
     }
 }
 
@@ -642,6 +693,15 @@ async fn renewal_owner(
 mod tests {
     use super::*;
     use axum_server::accept::DefaultAcceptor;
+
+    #[cfg(feature = "development-aspire")]
+    #[tokio::test]
+    async fn dashboard_telemetry_shutdown_failure_does_not_fail_app_shutdown() {
+        let (): () = finish_development_telemetry_shutdown(async {
+            Err(Error::Internal("injected telemetry flush failure"))
+        })
+        .await;
+    }
 
     #[tokio::test]
     async fn single_user_http_serves_guarded_anonymous_api_without_tls()
