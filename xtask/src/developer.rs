@@ -267,13 +267,20 @@ fn aspire_failure(path: &Path) -> Result<Option<String>, Box<dyn Error>> {
 }
 
 fn extract_aspire_failure(log: &str) -> Option<String> {
-    let mut failure = None;
+    let mut failure: Option<String> = None;
     let mut stack = false;
     for line in log.lines() {
         if let Some((_, message)) = line.split_once("[FAIL] [AppHost] ") {
             if message.contains("Exception") || message.starts_with("fail:") {
                 failure = Some(message.to_owned());
                 stack = true;
+            } else if stack && message.trim_start().starts_with("at ") {
+                if let Some(failure) = &mut failure
+                    && failure.lines().count() < 32
+                {
+                    failure.push('\n');
+                    failure.push_str(message.trim_end());
+                }
             } else {
                 stack = false;
             }
@@ -782,7 +789,7 @@ mod tests {
             "[INFO] [AppHost] Dashboard http://127.0.0.1:18888/login?t=private\n",
             "[FAIL] [AppHost] Unhandled exception. System.InvalidOperationException: bad\n",
             "   at Program.Main() in Program.cs:line 33\n",
-            "   at Runner.Main()\n",
+            "[FAIL] [AppHost]    at Runner.Main()\n",
             "[FAIL] [AppHost] Other output that must not leak\n",
             "[INFO] [AppHost] http://127.0.0.1:18888/login?t=another"
         );

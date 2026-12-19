@@ -292,7 +292,8 @@ Successful fixture state is removed.
 Failed fixture state is retained for inspection. Check process ownership before
 removing it. A failed isolated check prints only the AppHost exception and stack
 from the Aspire log. Do not publish raw Aspire logs because they can contain
-login links.
+login links. The telemetry check uses `DOMUS_ASPIRE_CLI` when the launcher sets
+an explicit CLI path.
 
 Windows has local connected hot-reload, configuration activation, Vite recovery,
 Cargo build-failure recovery, occupied-port failure and normal lifecycle evidence.
