@@ -93,9 +93,11 @@ jobs:
         run: |
           $tools = Join-Path $env:RUNNER_TEMP 'domus-aspire-cli'
           $env:Path = $tools + ';' + $env:Path
-          if (-not (Get-Command aspire -ErrorAction SilentlyContinue)) {
+          $aspire = Get-Command aspire -ErrorAction SilentlyContinue
+          if (-not $aspire) {
             throw 'The installed Aspire CLI is not available on PATH.'
           }
+          $env:DOMUS_ASPIRE_CLI = $aspire.Path
           .\dev.ps1 dev-aspire-check
       - name: Check Linux packaging helpers and unit syntax
         if: runner.os == 'Linux'
