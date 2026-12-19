@@ -290,7 +290,9 @@ The native owner confirms successful child exits; observed process handles
 check only that the old processes have exited.
 Successful fixture state is removed.
 Failed fixture state is retained for inspection. Check process ownership before
-removing it. Do not publish raw Aspire logs because they can contain login links.
+removing it. A failed isolated check prints only the AppHost exception and stack
+from the Aspire log. Do not publish raw Aspire logs because they can contain
+login links.
 
 Windows has local connected hot-reload, configuration activation, Vite recovery,
 Cargo build-failure recovery, occupied-port failure and normal lifecycle evidence.

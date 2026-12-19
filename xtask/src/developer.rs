@@ -1,6 +1,6 @@
 use std::env;
 use std::error::Error;
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::process::Stdio;
@@ -169,6 +169,137 @@ fn execute(command: &mut Command) -> TaskResult {
     Ok(())
 }
 
+fn execute_aspire_check(command: &mut Command) -> TaskResult {
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let stdout = child.stdout.take().ok_or("Aspire stdout missing")?;
+    let stderr = child.stderr.take().ok_or("Aspire stderr missing")?;
+    let stdout = std::thread::spawn(move || forward_aspire_output(stdout, false));
+    let stderr = std::thread::spawn(move || forward_aspire_output(stderr, true));
+    let status = child.wait()?;
+    let stdout = stdout.join().map_err(|_| "Aspire stdout reader failed")??;
+    let stderr = stderr.join().map_err(|_| "Aspire stderr reader failed")??;
+    if status.success() {
+        return Ok(());
+    }
+    if let Some(log) = stderr.or(stdout) {
+        match aspire_failure(&log) {
+            Ok(Some(failure)) => eprintln!("Aspire AppHost failure:\n{failure}"),
+            Ok(None) => eprintln!("Aspire log contained no AppHost exception."),
+            Err(error) => eprintln!("Could not read Aspire failure: {error}"),
+        }
+    } else {
+        eprintln!("Aspire did not report a diagnostic log path.");
+    }
+    Err(format!("Developer command failed: {status}").into())
+}
+
+fn forward_aspire_output(reader: impl Read, stderr: bool) -> std::io::Result<Option<PathBuf>> {
+    let mut reader = BufReader::new(reader);
+    let mut line = Vec::new();
+    let mut log = None;
+    loop {
+        line.clear();
+        let count = reader.by_ref().take(65_536).read_until(b'\n', &mut line)?;
+        if count == 0 {
+            break;
+        }
+        if count == 65_536 && !line.ends_with(b"\n") {
+            let mut discarded = [0; 4096];
+            loop {
+                let count = reader.read(&mut discarded)?;
+                if count == 0 || discarded[..count].contains(&b'\n') {
+                    break;
+                }
+            }
+            continue;
+        }
+        let line = String::from_utf8_lossy(&line);
+        if let Some((_, path)) = line.split_once("See logs at ") {
+            let path = path.trim();
+            if !path.is_empty() {
+                log = Some(PathBuf::from(path));
+            }
+        }
+        let line = redact_aspire_login(&line);
+        if stderr {
+            std::io::stderr().write_all(line.as_bytes())?;
+        } else {
+            std::io::stdout().write_all(line.as_bytes())?;
+        }
+    }
+    Ok(log)
+}
+
+fn redact_aspire_login(line: &str) -> String {
+    let mut result = line.to_owned();
+    for prefix in ["login?t=", "login?T="] {
+        let mut search_from = 0;
+        while let Some(relative) = result[search_from..].find(prefix) {
+            let start = search_from + relative;
+            let value = start + prefix.len();
+            let end = value
+                + result[value..]
+                    .find(|character: char| {
+                        !character.is_ascii_alphanumeric() && character != '_' && character != '-'
+                    })
+                    .unwrap_or(result.len() - value);
+            if end == value {
+                search_from = value;
+                continue;
+            }
+            result.replace_range(value..end, "[redacted]");
+            search_from = value + "[redacted]".len();
+        }
+    }
+    result
+}
+
+fn aspire_failure(path: &Path) -> Result<Option<String>, Box<dyn Error>> {
+    let mut file = std::fs::File::open(path)?;
+    let size = file.metadata()?.len();
+    file.seek(SeekFrom::Start(size.saturating_sub(4 * 1024 * 1024)))?;
+    let mut bytes = Vec::new();
+    file.take(4 * 1024 * 1024).read_to_end(&mut bytes)?;
+    Ok(extract_aspire_failure(&String::from_utf8_lossy(&bytes)))
+}
+
+fn extract_aspire_failure(log: &str) -> Option<String> {
+    let mut failure = None;
+    let mut stack = false;
+    for line in log.lines() {
+        if let Some((_, message)) = line.split_once("[FAIL] [AppHost] ") {
+            if message.contains("Exception") || message.starts_with("fail:") {
+                failure = Some(message.to_owned());
+                stack = true;
+            } else {
+                stack = false;
+            }
+        } else if stack
+            && (line.trim_start().starts_with("at ")
+                || line.trim_start().starts_with("--->")
+                || line.trim_start().starts_with("--- End of inner exception"))
+        {
+            if let Some(failure) = &mut failure
+                && failure.lines().count() < 32
+            {
+                failure.push('\n');
+                failure.push_str(line);
+            }
+        } else if stack && line.starts_with("   ") && line.contains("Exception") {
+            if let Some(failure) = &mut failure {
+                failure.push('\n');
+                failure.push_str(line);
+            }
+        } else if line.contains("] [") {
+            stack = false;
+        }
+    }
+    failure.map(|text| redact_aspire_login(&text))
+}
+
 pub fn package(operation: &str, args: &[String]) -> TaskResult {
     let mut command = Command::new("uv");
     command.args([
@@ -295,7 +426,11 @@ pub fn run(args: &[String]) -> TaskResult {
                 command.args(["--non-interactive", "--", "--compatibility-check"]);
             }
             super::native_jpeg::configure(&mut command)?;
-            let result = execute(&mut command);
+            let result = if fixture.is_some() {
+                execute_aspire_check(&mut command)
+            } else {
+                execute(&mut command)
+            };
             if let Some(fixture) = fixture {
                 if result.is_err() {
                     eprintln!(
@@ -640,6 +775,41 @@ fn verify_docker_probe(probe: &serde_json::Value) -> TaskResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aspire_failure_keeps_only_apphost_exception_and_stack() {
+        let log = concat!(
+            "[INFO] [AppHost] Dashboard http://127.0.0.1:18888/login?t=private\n",
+            "[FAIL] [AppHost] Unhandled exception. System.InvalidOperationException: bad\n",
+            "   at Program.Main() in Program.cs:line 33\n",
+            "   at Runner.Main()\n",
+            "[FAIL] [AppHost] Other output that must not leak\n",
+            "[INFO] [AppHost] http://127.0.0.1:18888/login?t=another"
+        );
+        assert_eq!(
+            extract_aspire_failure(log).as_deref(),
+            Some(concat!(
+                "Unhandled exception. System.InvalidOperationException: bad\n",
+                "   at Program.Main() in Program.cs:line 33\n",
+                "   at Runner.Main()"
+            ))
+        );
+        assert_eq!(extract_aspire_failure("[INFO] [AppHost] started"), None);
+        assert_eq!(
+            redact_aspire_login("login?t=a&x=1 login?t=b"),
+            "login?t=[redacted]&x=1 login?t=[redacted]"
+        );
+    }
+
+    #[test]
+    fn aspire_output_finds_stderr_log_path_without_exposing_dashboard_tokens() -> TaskResult {
+        let output = b"prefix See logs at C:\\Users\\runner\\.aspire\\logs\\cli.log\n";
+        assert_eq!(
+            forward_aspire_output(output.as_slice(), false)?,
+            Some(PathBuf::from("C:\\Users\\runner\\.aspire\\logs\\cli.log"))
+        );
+        Ok(())
+    }
 
     #[test]
     fn developer_aspire_refreshes_existing_helpers_before_copying() -> TaskResult {
