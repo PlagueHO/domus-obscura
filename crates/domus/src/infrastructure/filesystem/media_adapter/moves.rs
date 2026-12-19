@@ -262,7 +262,7 @@ mod tests {
     }
 
     #[test]
-    fn media_adapter_move_name_checks_reject_a_changed_parent_without_effect() -> Result<()> {
+    fn media_adapter_move_does_not_replace_a_concurrent_name_after_bounded_check() -> Result<()> {
         let mut fixture = Fixture::new()?;
         fixture.selection.writable_roots.push("library".into());
         let media = fixture
@@ -302,10 +302,10 @@ mod tests {
         assert!(
             matches!(session.dispatch(&adapter, rename.clone())?, Response::CheckingName { checked } if checked == MAX_PAGE as u64)
         );
-        std::fs::write(media.join("concurrent"), [8])?;
+        std::fs::write(media.join("final"), [8])?;
         assert!(session.dispatch(&adapter, rename).is_err());
         assert!(media.join("album").join("track.flac").is_file());
-        assert!(!media.join("final").exists());
+        assert_eq!(std::fs::read(media.join("final"))?, [8]);
         Ok(())
     }
 }
