@@ -274,6 +274,8 @@ aspire otel logs api --apphost dev\AppHost\AppHost.csproj --limit 10
 
 On Linux, use the same task arguments with `cargo task`.
 The generated check uses fresh private temporary state and disabled providers.
+It copies built browser assets into the private fixture, so asset permission
+checks do not depend on checkout ACLs.
 It uses an installed Playwright Chromium, or installed Edge on Windows.
 It does not install a browser or use the sample-data harness.
 It checks real React and CSS hot reload, preserved component state, same-origin

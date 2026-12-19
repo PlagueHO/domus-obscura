@@ -1,6 +1,6 @@
 use std::env;
 use std::error::Error;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::process::Stdio;
@@ -71,6 +71,89 @@ fn configuration(args: &[String]) -> Result<PathBuf, Box<dyn Error>> {
         return Err("The developer configuration path must be absolute.".into());
     }
     Ok(path)
+}
+
+fn private_check_binary(native: &Path, root: &Path) -> Result<PathBuf, Box<dyn Error>> {
+    let directory = root.join("bin");
+    std::fs::create_dir(&directory)?;
+    super::private_fixture::directory(&directory)?;
+    let executable = directory.join(native.file_name().ok_or("native executable name missing")?);
+    let mut executable_size = 0;
+    copy_private_file(
+        native,
+        &executable,
+        256 * 1024 * 1024,
+        256 * 1024 * 1024,
+        &mut executable_size,
+    )?;
+
+    let source = Path::new("frontend").join("dist-app");
+    if !std::fs::symlink_metadata(&source)?.file_type().is_dir() {
+        return Err("built browser assets must be a regular directory".into());
+    }
+    let browser = directory.join("browser");
+    std::fs::create_dir(&browser)?;
+    super::private_fixture::directory(&browser)?;
+    let assets = source.join("assets");
+    if !std::fs::symlink_metadata(&assets)?.file_type().is_dir() {
+        return Err("built browser assets must contain a regular assets directory".into());
+    }
+    let target_assets = browser.join("assets");
+    std::fs::create_dir(&target_assets)?;
+    super::private_fixture::directory(&target_assets)?;
+
+    let mut total = 0;
+    copy_private_file(
+        &source.join("index.html"),
+        &browser.join("index.html"),
+        65_536,
+        16 * 1024 * 1024,
+        &mut total,
+    )?;
+    for (count, entry) in std::fs::read_dir(assets)?.enumerate() {
+        let entry = entry?;
+        if !entry.file_type()?.is_file() || count >= 127 {
+            return Err("browser assets must contain at most 127 regular files".into());
+        }
+        copy_private_file(
+            &entry.path(),
+            &target_assets.join(entry.file_name()),
+            8 * 1024 * 1024,
+            16 * 1024 * 1024,
+            &mut total,
+        )?;
+    }
+    Ok(executable)
+}
+
+fn copy_private_file(
+    source: &Path,
+    target: &Path,
+    maximum: u64,
+    total_maximum: u64,
+    total: &mut u64,
+) -> Result<(), Box<dyn Error>> {
+    let metadata = std::fs::symlink_metadata(source)?;
+    let remaining = total_maximum
+        .checked_sub(*total)
+        .ok_or("generated files exceed their total size limit")?;
+    let limit = maximum.min(remaining);
+    if !metadata.file_type().is_file() || metadata.len() > limit {
+        return Err("generated file is not regular or exceeds its size limit".into());
+    }
+    let mut input = std::fs::File::open(source)?;
+    let mut output = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(target)?;
+    let copied = std::io::copy(&mut Read::by_ref(&mut input).take(limit + 1), &mut output)?;
+    if copied > limit {
+        return Err("generated file exceeds its size limit".into());
+    }
+    *total = (*total)
+        .checked_add(copied)
+        .ok_or("generated browser assets size overflow")?;
+    Ok(())
 }
 
 fn execute(command: &mut Command) -> TaskResult {
@@ -171,8 +254,9 @@ pub fn run(args: &[String]) -> TaskResult {
             let configuration = match &fixture {
                 Some(fixture) => {
                     let application = fixture.path().join("application");
+                    let check_binary = private_check_binary(&native, fixture.path())?;
                     execute(
-                        Command::new(&native)
+                        Command::new(check_binary)
                             .args(["developer-init", "--confirm-fresh"])
                             .arg(&application),
                     )?;
