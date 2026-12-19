@@ -82,8 +82,8 @@ fn private_check_binary(native: &Path, root: &Path) -> Result<PathBuf, Box<dyn E
     copy_private_file(
         native,
         &executable,
-        256 * 1024 * 1024,
-        256 * 1024 * 1024,
+        512 * 1024 * 1024,
+        512 * 1024 * 1024,
         &mut executable_size,
     )?;
 
