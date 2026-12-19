@@ -86,6 +86,11 @@ fn private_check_binary(native: &Path, root: &Path) -> Result<PathBuf, Box<dyn E
         512 * 1024 * 1024,
         &mut executable_size,
     )?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700))?;
+    }
 
     let source = Path::new("frontend").join("dist-app");
     if !std::fs::symlink_metadata(&source)?.file_type().is_dir() {
