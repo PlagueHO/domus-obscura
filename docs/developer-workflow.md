@@ -1,135 +1,67 @@
-# Real application developer commands
+# Developer workflow
 
-These commands use the built connected frontend and production API/worker.
-They do not use `frontend/local-test`. The current foundation is not complete
-V1 acceptance or an installed service.
+This guide explains how to build, run, stop, and check the real connected
+application during development. It covers Aspire, native processes, and Docker.
+It also describes shared settings, manual checks, and Copilot app shortcuts.
+The application is a foundation, not a complete V1 release or an installed service.
 
-Run Windows tasks through PowerShell 7 and `dev.ps1`. Run Linux tasks through
-`cargo task`. `node scripts/developer-command.mjs <task>` selects the same launcher
-for Copilot app shortcuts. Use the repository tool pins. Missing tools are errors,
-not permission to install them.
+## Choose an approach
 
-## Select native persistent state
+| Approach                                                                  | Use it for                                                      | State                      |
+| ------------------------------------------------------------------------- | --------------------------------------------------------------- | -------------------------- |
+| [Aspire](#aspire-local-development)                                       | The dashboard and frontend hot reload.                          | Native local state.        |
+| [Native lifecycle](#native-lifecycle)                                     | Running the app without Aspire or Docker.                       | Native local state.        |
+| [Docker](#separate-docker-persistent-state)                               | Working with the Linux container image.                         | A separate Linux volume.   |
+| [Single-user launch](../README.md#single-user-launch-without-cloud-setup) | Direct application launch without developer lifecycle controls. | Local application storage. |
+| [Sample-data harness](../README.md#try-the-local-test-harness)            | Trying generated sample data, not the connected application.    | Temporary state.           |
 
-Keep machine-specific selectors in your local shell environment, outside Git.
-The default configuration for these tasks is
-`DOMUS_DEV_ROOT\application\config.json`. `DOMUS_DEV_CONFIG` overrides that file.
-You can also pass one absolute configuration path to inspection and lifecycle tasks.
+Aspire and the native lifecycle use the same
+[native configuration and setup](#select-native-persistent-state). Docker does
+not share their SQLite state. Use [manual application tests](#manual-application-test)
+to check the selected approach.
 
-```powershell
-$env:DOMUS_DEV_ROOT = 'D:\DomusDev'
-.\dev.ps1 dev-doctor
-.\dev.ps1 dev-build
-.\dev.ps1 dev-inspect
-```
+## Application storage
 
-On Linux, select an existing private local parent:
+The root contains `config.json` and `state/state.db`. Optional private application
+data also defaults under this root. Media libraries are separate.
 
-```sh
-export DOMUS_DEV_ROOT="$HOME/domus-development"
-cargo task dev-doctor
-cargo task dev-build
-cargo task dev-inspect
-```
+| Launch                     | Default application root                                              |
+| -------------------------- | --------------------------------------------------------------------- |
+| Windows developer tasks    | `%LOCALAPPDATA%\DomusDev`                                             |
+| Linux developer tasks      | `$XDG_DATA_HOME/domus-dev`, or `$HOME/.local/share/domus-dev`         |
+| Windows direct application | `%LOCALAPPDATA%\DomusObscura`                                         |
+| Linux direct application   | `$XDG_DATA_HOME/domus-obscura`, or `$HOME/.local/share/domus-obscura` |
+| Docker on either host      | `/storage/application` inside a Docker-managed Linux volume           |
 
-`dev-inspect` returns redacted configuration and passive validation. It does not
-create state, migrate SQLite, bind roots, contact providers, or open listeners.
-Failure is not an invitation to reset state. Passive validation does not prove
-startup or present library availability.
+Set `DOMUS_ROOT` to change the native root. For direct application commands,
+`--storage-root` or an explicit configuration file takes precedence.
+The API and worker can both use `DOMUS_ROOT`. A worker requires an existing
+configuration and never creates state. Developer and direct defaults are
+separate to avoid accidentally using retained application state for development.
+For production, use `serve --require-config` with `DOMUS_ROOT`, or pass the
+configuration file explicitly. Both reject missing configuration.
 
-### Existing `D:\DomusDev` evidence
+Docker sets `DOMUS_ROOT` inside its container. A host `DOMUS_ROOT` does not
+change the Docker volume. In particular, Docker Desktop stores that volume in
+its Linux storage, not necessarily under a Windows directory. Windows bind-mounted
+SQLite state is not supported. None of these roots is a media library.
 
-Read-only inspection for #73 found legacy `library`, `staging`, `state`, and
-configuration files. Both `service.local.json` and `service.download.json` lack
-the current storage selection. The latter enables `local_acquisition`.
-No database compatibility, certificate validity, or root binding was proved.
-The legacy application was not started.
+## Before you start
 
-The selected development path is a new `D:\DomusDev\application` and a new
-`D:\DomusDev\developer-library`. Old state, media, credentials, and configuration
-stay unchanged. No existing roots are adopted. Do not copy bindings or credentials
-to make a new setup look like the old one.
+Run Windows tasks from the repository in PowerShell 7 through `dev.ps1`.
+Run Linux tasks through `cargo task`. Use the pinned tools in the
+[build prerequisites](../README.md#build-tools). Missing tools are errors, not
+permission to install them. `node scripts/developer-command.mjs <task>` selects
+the same launcher for Copilot app shortcuts.
 
-After separate approval to create these fresh targets:
+Fresh persistent setup, retained-state startup, live provider access,
+existing-library writes, and certificate trust changes need separate approval.
+Do not treat startup as approval for a media operation.
 
-```powershell
-.\dev.ps1 dev-setup --confirm-fresh
-```
-
-Windows setup refuses either occupied target. It creates private current-user
-application storage, a fresh generated empty library, staging, editable shared
-system policy, and a scan-only worker. Providers, downloads, and sharing stay
-disabled. This task uses explicit `single_user` HTTP on `127.0.0.1:8080`.
-It does not change certificate trust.
-
-For a different port, or fresh optional developer HTTPS, use the existing wrapper:
-
-```powershell
-.\scripts\local-setup.ps1 -Directory D:\DomusDev -UseExistingParent -SingleUserHttp -Port 8081
-.\scripts\local-setup.ps1 -Directory C:\NewDomusHttps -Port 8443
-```
-
-These are alternatives, not commands to run on an existing setup. HTTPS creates
-a fresh 90-day self-signed certificate without trusting it. Browser trust remains
-a separate operator action. Do not disable certificate checks.
-
-Linux `dev-setup --confirm-fresh` creates fresh `application` storage with a
-scan-only worker and editable policy. It does not register an arbitrary media
-root. Select and bind additional generated media through the existing
-[storage procedure](storage.md#inspecting-an-additional-root) after review.
-For existing developer certificates, use
-[manual HTTPS setup](local-development.md#manual-setup-on-linux-or-with-an-existing-developer-certificate).
-
-`single_user` means anonymous HTTP on direct loopback. Explicit `development`
-means anonymous HTTPS with valid TLS. Production still requires Entra and TLS.
-A failed secure configuration never falls back to anonymous HTTP.
-
-## Native lifecycle
-
-```powershell
-.\dev.ps1 dev-run
-.\dev.ps1 dev-status
-.\dev.ps1 dev-logs
-.\dev.ps1 dev-stop
-.\dev.ps1 dev-restart
-```
-
-Use the same task names with `cargo task` on Linux. Run status, logs, stop, or
-restart in a second terminal. `dev-run` and `dev-restart` remain in the foreground.
-Stop requests are accepted during readiness checks and drain any children already
-started.
-Copilot opens the URL only after the launcher emits `Domus ready: <actual-origin>`.
-Readiness checks the exact built index bytes, anonymous session, active API
-configuration revision, and configured worker heartbeat. A running process is
-not sufficient.
-
-The private supervisor starts separate API and configured worker processes.
-An embedded `local_acquisition` configuration does not also start a production
-worker. Duplicate supervisor ownership and occupied ports fail. Control uses a
-current-user Windows named pipe or private Unix socket, not an HTTP endpoint.
-No PID file is used as authority. Application children do not inherit Copilot
-GitHub credential variables.
-
-Stop drains the worker first, then the API. Ctrl+C requests the same drain.
-Restart waits for confirmed shutdown before starting with the saved configuration.
-A control timeout leaves shutdown unconfirmed; do not start another instance.
-No routine force kill is sent. Review durable intent and receipts after an
-unexpected exit. Native logs retain only the last 100 bounded lines in supervisor
-memory; they are not a durable job history. Oversized lines produce a diagnostic
-and are discarded without closing the child's output pipe. Disconnected or
-unresponsive status/log clients do not trigger application shutdown. Control
-replies have a five-second timeout.
-After a crash, inspect an occupied
-Unix control socket and verify that its owner has stopped before explicit cleanup.
-Never delete stable application lock files.
-
-Stop all state users before operator edits to host JSON. Other host settings
-remain operator-managed. Confirmed library folder changes in Settings are a
-narrow exception and require the native supervisor. Account saves use private
-application settings, not host JSON or supervisor activation.
-System policy commands remain gated by the current read-only flag.
-Use the [operator maintenance boundary](operator-guide.md#stop-and-exclude-all-state-users)
-for migrations, backups, recovery, and external configuration changes.
+Debug developer commands trust the generated `frontend/dist-app` files in this
+checkout. They still reject links and media-root overlap. Production and other
+asset paths retain the normal file-permission checks. Private application
+state and credentials keep their existing checks.
 
 ## Aspire local development
 
@@ -150,29 +82,31 @@ The official Rust package is a preview, not a stable Rust integration.
 Its exact transitive dependencies are locked in `packages.lock.json`.
 No launcher installs tools, browsers or certificates.
 
-Select an already approved local configuration. The Aspire launcher builds the
-ordinary application when its native helper is missing and refreshes the private
-helper on every launch. Run `dev-build` after pulling changes to static assets:
+On Windows, start Aspire:
 
 ```powershell
-$env:DOMUS_DEV_CONFIG = 'D:\DomusDev\application\config.json'
-.\dev.ps1 dev-aspire-doctor
-.\dev.ps1 dev-build
 .\dev.ps1 dev-aspire
 ```
 
-On Linux:
+The default root is `%LOCALAPPDATA%\DomusDev` on Windows and
+`$XDG_DATA_HOME/domus-dev` on Linux. If `XDG_DATA_HOME` is unset, Linux uses
+`$HOME/.local/share/domus-dev`. Set `DOMUS_ROOT` to use a different private root:
 
 ```sh
-export DOMUS_DEV_CONFIG="$HOME/domus-development/application/config.json"
-cargo task dev-aspire-doctor
-cargo task dev-build
+export DOMUS_ROOT="$HOME/domus-development"
 cargo task dev-aspire
 ```
 
-`DOMUS_DEV_ROOT` selects the same default configuration as the native commands.
-An absolute configuration argument also works with `dev-aspire`.
+For a fresh root, the launcher describes the setup and asks for confirmation.
+It refuses existing setup targets without a configuration.
+
+You can pass an absolute configuration path to `dev-aspire` to override the root.
+
 The launcher checks the exact tool pins and passively validates configuration.
+The `dev-aspire-doctor` task runs the prerequisite checks separately. The
+launcher builds the ordinary application when its native helper is missing and
+refreshes the private helper and browser assets on every launch.
+
 It rejects production authentication mode. Startup itself can migrate SQLite
 and activate configured services, so retained-state startup still needs approval.
 Fresh setup, live providers, existing-library writes and trust changes remain
@@ -327,6 +261,222 @@ Sources: [Rust hosting](https://aspire.dev/integrations/frameworks/rust/rust-hos
 [Aspire 17 project SDK change](https://aspire.dev/diagnostics/aspire012/),
 and [Rust OpenTelemetry](https://opentelemetry.io/docs/languages/rust/).
 
+## Select native persistent state
+
+Keep machine-specific selectors in your local shell environment, outside Git.
+The configuration for these tasks is `config.json` directly under the selected
+application root. On Windows, the default is `%LOCALAPPDATA%\DomusDev`. On
+Linux, it is `$XDG_DATA_HOME/domus-dev`, falling back to
+`$HOME/.local/share/domus-dev`. Set `DOMUS_ROOT` to select a different root.
+You can also pass one absolute configuration path to inspection and lifecycle
+tasks. An explicit configuration path takes precedence.
+
+Earlier developer launchers used `DOMUS_DEV_ROOT` as the parent of an
+`application` folder. This variable is no longer used. To reuse that state,
+set `DOMUS_ROOT` to the `application` folder itself. No files are moved.
+
+```powershell
+.\dev.ps1 dev
+```
+
+On Linux, use the default or select a different root:
+
+```sh
+export DOMUS_ROOT="$HOME/domus-development"
+cargo task dev
+```
+
+For a fresh root, `dev` describes the state it will create and asks for
+confirmation. It creates the root only when its existing ancestor is private.
+For an existing configuration, `dev` reuses it. It never replaces existing setup
+targets. To perform setup separately, build first and explicitly confirm:
+
+```powershell
+.\dev.ps1 dev-build
+.\dev.ps1 dev-setup --confirm-fresh
+```
+
+On Linux, use `cargo task dev-setup --confirm-fresh`. Stop if setup fails.
+
+Setup creates private application storage, editable shared system policy, and
+a scan-only worker. It does not create or select a media library. Providers,
+downloads, and sharing stay disabled. It uses `single_user` HTTP on
+`127.0.0.1:8080`. It does not change certificate trust.
+
+Setup refuses a nonempty root without `config.json`.
+Inspect the retained contents and choose a new approved target or follow an
+explicit recovery procedure. Do not delete, overwrite, or adopt existing state
+to make setup succeed.
+
+For a different port, or fresh optional developer HTTPS, use the existing wrapper:
+
+```powershell
+.\scripts\local-setup.ps1 -Directory D:\NewDomusSetup -SingleUserHttp -Port 8081
+.\scripts\local-setup.ps1 -Directory C:\NewDomusHttps -Port 8443
+```
+
+These are alternatives, not commands to run on an existing setup. HTTPS creates
+a fresh 90-day self-signed certificate without trusting it. Browser trust remains
+a separate operator action. Do not disable certificate checks.
+
+Select and bind generated media through the existing
+[storage procedure](storage.md#inspecting-an-additional-root) after review.
+For existing developer certificates, use
+[manual HTTPS setup](local-development.md#manual-setup-on-linux-or-with-an-existing-developer-certificate).
+
+`single_user` means anonymous HTTP on direct loopback. Explicit `development`
+means anonymous HTTPS with valid TLS. Production still requires Entra and TLS.
+A failed secure configuration never falls back to anonymous HTTP.
+
+### Inspect native configuration
+
+After fresh setup, or when using an existing configuration, run:
+
+```powershell
+.\dev.ps1 dev-inspect
+```
+
+On Linux, use `cargo task dev-inspect`. The task returns redacted configuration
+and passive validation. It does not create state, migrate SQLite, bind roots,
+contact providers, or open listeners. Failure is not an invitation to reset
+state. Passive validation does not prove startup or library availability.
+
+## Native lifecycle
+
+After [selecting and inspecting native state](#select-native-persistent-state),
+start the application:
+
+```powershell
+.\dev.ps1 dev
+```
+
+The `dev` task builds the browser and application, then starts the native
+supervisor with the selected configuration. It asks before creating fresh
+developer state. Use `dev-run` to start the selected configuration without a
+build.
+
+In another terminal, use the same state selectors to check or stop it:
+
+```powershell
+.\dev.ps1 dev-status
+.\dev.ps1 dev-logs
+.\dev.ps1 dev-stop
+.\dev.ps1 dev-restart
+```
+
+Use the same task names with `cargo task` on Linux. Run status, logs, stop, or
+restart in a second terminal. `dev-run` and `dev-restart` remain in the foreground.
+Stop requests are accepted during readiness checks and drain any children already
+started.
+Copilot opens the URL only after the launcher emits `Domus ready: <actual-origin>`.
+Readiness checks the exact built index bytes, anonymous session, active API
+configuration revision, and configured worker heartbeat. A running process is
+not sufficient.
+
+The private supervisor starts separate API and configured worker processes.
+An embedded `local_acquisition` configuration does not also start a production
+worker. Duplicate supervisor ownership and occupied ports fail. Control uses a
+current-user Windows named pipe or private Unix socket, not an HTTP endpoint.
+No PID file is used as authority. Application children do not inherit Copilot
+GitHub credential variables.
+
+Stop drains the worker first, then the API. Ctrl+C requests the same drain.
+Restart waits for confirmed shutdown before starting with the saved configuration.
+A control timeout leaves shutdown unconfirmed; do not start another instance.
+No routine force kill is sent. Review durable intent and receipts after an
+unexpected exit. Native logs retain only the last 100 bounded lines in supervisor
+memory; they are not a durable job history. Oversized lines produce a diagnostic
+and are discarded without closing the child's output pipe. Disconnected or
+unresponsive status/log clients do not trigger application shutdown. Control
+replies have a five-second timeout.
+After a crash, inspect an occupied
+Unix control socket and verify that its owner has stopped before explicit cleanup.
+Never delete stable application lock files.
+
+Stop all state users before operator edits to host JSON. Other host settings
+remain operator-managed. Confirmed library folder changes in Settings are a
+narrow exception and require the native supervisor. Account saves use private
+application settings, not host JSON or supervisor activation.
+System policy commands remain gated by the current read-only flag.
+Use the [operator maintenance boundary](operator-guide.md#stop-and-exclude-all-state-users)
+for migrations, backups, recovery, and external configuration changes.
+
+## Separate Docker persistent state
+
+Docker uses a local Linux volume, not the native Windows SQLite directory.
+Windows bind-mounted state, secrets, cache, and staging are not supported.
+Use Linux Engine or Docker Desktop in Linux-container mode with supported host
+networking. Docker Desktop requires 4.34 or later and an explicitly enabled
+host-network feature. Settings changes need separate approval.
+
+The default persistent deployment name is `domus-obscura-dev`. Set
+`DOMUS_DEV_DOCKER_PROJECT` to select a different name. Do not reuse another
+project's name. A reviewed `DOMUS_DEV_COMPOSE_OVERRIDE` can select an additional absolute
+Compose file for approved media/pairing and health configuration.
+
+Check the prerequisites and build the image:
+
+```powershell
+.\dev.ps1 dev-docker-doctor
+.\dev.ps1 docker-build
+```
+
+For a new deployment, review the target volume and obtain separate approval.
+Then run the fresh setup once:
+
+```powershell
+.\dev.ps1 dev-docker-setup --confirm-fresh
+```
+
+Skip fresh setup for retained state. Review its configuration and startup
+effects before starting it:
+
+```powershell
+.\dev.ps1 dev-docker-run
+```
+
+Use the same selectors for the other lifecycle tasks:
+
+```powershell
+.\dev.ps1 dev-docker-status
+.\dev.ps1 dev-docker-logs
+.\dev.ps1 dev-docker-stop
+.\dev.ps1 dev-docker-restart
+```
+
+On Linux, export the same selectors and use `cargo task <task>`.
+The selected named volume retains `/storage/application/config.json` and
+`/storage/application/state/state.db`. Setup is explicit and refuses retained
+configuration. Lifecycle tasks never remove volumes. Build/check uses `uv` and
+installed Python 3.14 without automatic Python downloads.
+`docker-build` and `docker-check` use `DOMUS_IMAGE` unless an explicit `--image`
+argument overrides it. They forward verification arguments to the existing
+Docker checker without shell interpolation.
+
+Run validates stopped configuration, waits for the API and configured worker,
+then verifies the actual host browser response and exact configuration revision.
+Status also checks host readiness. Logs are bounded to the last 100 lines.
+Stop sends SIGTERM to exact selected container IDs and waits for normal exit.
+A drain timeout fails without SIGKILL and prevents restart. Do not substitute
+`docker compose down --volumes`, which deletes retained state.
+Failed or unknown container exits also prevent restart until operator inspection.
+Setup and lifecycle tasks do not pull images or build them implicitly.
+
+For HTTPS, the selected public CA must also be available to the container health
+probe through `DOMUS_HEALTH_CA`. The task derives the actual health URL from saved
+configuration. HTTPS probes validate certificates and never follow redirects.
+The local native binary must be built for the host readiness check.
+
+Windows media requires the already implemented
+[native adapter and paired client](docker.md#configure-the-native-foreground-adapter).
+Pairing material, native adapter startup, media registration, and topology
+assurances are explicit operator steps. The developer commands do not create or
+start an adapter automatically. Missing adapters fail instead of falling back to
+guest paths. Linux media uses the documented checked mount layout. Neither mode
+copies native database bindings or approves writes to an existing library.
+
+## Shared application settings
+
 ### Configure library folders in Settings
 
 Open **System settings > Library folders**. Select the **Edit primary folder**
@@ -360,6 +510,8 @@ The host must provide the required directory identities.
 An unsupported identity or changed binding fails without treating files as missing.
 Scan-only folders cannot be acquisition or recovery destinations. A scan-only
 primary prevents album acquisition because every plan requires a writable primary.
+
+#### Change the primary library in Settings
 
 For a primary, enter or browse for a path, then select **Update**. For a backup,
 select **Add**. Both commands check the complete proposed draft without saving it.
@@ -420,62 +572,6 @@ work and reconnects. Saving never cancels work, signs in, tests a connection,
 enables acquisition, or enables sharing. Explicit operator account-file
 references still take precedence over application-managed account settings.
 
-## Separate Docker persistent state
-
-Docker uses a local Linux volume, not the native Windows SQLite directory.
-Windows bind-mounted state, secrets, cache, and staging are not supported.
-Use Linux Engine or Docker Desktop in Linux-container mode with supported host
-networking. Docker Desktop requires 4.34 or later and an explicitly enabled
-host-network feature. Settings changes need separate approval.
-
-Select one explicit persistent deployment name. Do not reuse another project's
-name. A reviewed `DOMUS_DEV_COMPOSE_OVERRIDE` can select an additional absolute
-Compose file for approved media/pairing and health configuration.
-
-```powershell
-$env:DOMUS_DEV_DOCKER_PROJECT = 'domus-development'
-$env:DOMUS_IMAGE = 'domus-obscura:local'
-.\dev.ps1 dev-docker-doctor
-.\dev.ps1 docker-build
-.\dev.ps1 dev-docker-setup --confirm-fresh
-.\dev.ps1 dev-docker-run
-.\dev.ps1 dev-docker-status
-.\dev.ps1 dev-docker-logs
-.\dev.ps1 dev-docker-stop
-.\dev.ps1 dev-docker-restart
-```
-
-On Linux, export the same selectors and use `cargo task <task>`.
-The selected named volume retains `/storage/application/config.json` and
-`/storage/application/state/state.db`. Setup is explicit and refuses retained
-configuration. Lifecycle tasks never remove volumes. Build/check uses `uv` and
-installed Python 3.14 without automatic Python downloads.
-`docker-build` and `docker-check` use `DOMUS_IMAGE` unless an explicit `--image`
-argument overrides it. They forward verification arguments to the existing
-Docker checker without shell interpolation.
-
-Run validates stopped configuration, waits for the API and configured worker,
-then verifies the actual host browser response and exact configuration revision.
-Status also checks host readiness. Logs are bounded to the last 100 lines.
-Stop sends SIGTERM to exact selected container IDs and waits for normal exit.
-A drain timeout fails without SIGKILL and prevents restart. Do not substitute
-`docker compose down --volumes`, which deletes retained state.
-Failed or unknown container exits also prevent restart until operator inspection.
-Setup and lifecycle tasks do not pull images or build them implicitly.
-
-For HTTPS, the selected public CA must also be available to the container health
-probe through `DOMUS_HEALTH_CA`. The task derives the actual health URL from saved
-configuration. HTTPS probes validate certificates and never follow redirects.
-The local native binary must be built for the host readiness check.
-
-Windows media requires the already implemented
-[native adapter and paired client](docker.md#configure-the-native-foreground-adapter).
-Pairing material, native adapter startup, media registration, and topology
-assurances are explicit operator steps. The developer commands do not create or
-start an adapter automatically. Missing adapters fail instead of falling back to
-guest paths. Linux media uses the documented checked mount layout. Neither mode
-copies native database bindings or approves writes to an existing library.
-
 ## Manual application test
 
 1. Inspect the selected configuration. Review authentication and startup effects.
@@ -513,6 +609,9 @@ not native proof.
 
 ## Verified local scope for #73
 
+This section records historical local evidence. It does not describe the
+current state of a developer's machine.
+
 The separately approved native setup created only the new
 `D:\DomusDev\application` and `D:\DomusDev\developer-library` targets.
 The real browser bytes, anonymous API identity, and exact worker revision passed.
@@ -536,8 +635,8 @@ The Unix supervisor also passed two runs inside the Linux guest. Separate
 same-volume control containers verified readiness, status, bounded logs, normal
 drain, retained settings, and socket cleanup. This is not native Linux-host proof.
 
-The native application and retained Docker API/worker containers are stopped.
-Their approved persistent state remains. Temporary diagnostic containers and
+At the end of that check, the native application and retained Docker API/worker
+containers were stopped. Their approved persistent state remained. Temporary diagnostic containers and
 volumes were removed. The image was built from uncommitted local source.
 These results are developer evidence, not release or complete V1 acceptance.
 

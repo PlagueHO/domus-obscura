@@ -18,14 +18,17 @@ x-runtime: &runtime
 services:
   api:
     <<: *runtime
-    command: [serve, --storage-root, /storage/application]
+    command: [serve]
     environment:
+      DOMUS_ROOT: /storage/application
       DOMUS_HEALTH_URL: ${DOMUS_HEALTH_URL:-http://127.0.0.1:8080/}
       DOMUS_HEALTH_CA: ${DOMUS_HEALTH_CA:-}
   worker:
     <<: *runtime
     profiles: [worker]
-    command: [worker, /storage/application/config.json]
+    command: [worker]
+    environment:
+      DOMUS_ROOT: /storage/application
     depends_on:
       api:
         condition: service_healthy

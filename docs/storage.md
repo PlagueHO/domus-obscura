@@ -179,8 +179,9 @@ relationship assurances remain separate. These primitives do not change saved
 production bindings or establish container acceptance.
 
 The default first-launch path now uses `config.json` and `state/state.db` under
-the agreed personal OS root. `serve --storage-root` selects an explicit absolute
-root without adding another application folder. The saved database reference is
+the agreed personal OS root. `DOMUS_ROOT` or `serve --storage-root` selects an
+explicit absolute root without adding another application folder. The command-line
+root takes precedence. The saved database reference is
 relative to the configuration file, not the working directory.
 First launch refuses a nonempty application directory when
 its main configuration is absent. It does so before creating its startup lock

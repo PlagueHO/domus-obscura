@@ -20,7 +20,7 @@ const LINE_BYTES: u64 = 4096;
 const RESPONSE_BYTES: u64 = 4 * 1024 * 1024;
 
 pub fn inspect(path: &Path) -> Result<Value> {
-    let source = ConfigurationService::open(path)?;
+    let source = ConfigurationService::open_developer(path)?;
     let validation = source.validate_saved()?;
     Ok(json!({
         "configuration": source.read()?,
@@ -38,7 +38,7 @@ pub fn setup(root: &Path) -> Result<PathBuf> {
 /// The child can receive control only through a pipe inherited from its owner.
 /// Losing that pipe latches stop; it never abandons application drain.
 pub async fn child(role: &str, path: &Path, revision: &str) -> Result<()> {
-    let source = tokio::task::block_in_place(|| ConfigurationService::open(path))?;
+    let source = tokio::task::block_in_place(|| ConfigurationService::open_developer(path))?;
     if source.active_revision() != revision {
         return Err(Error::Conflict(
             "developer child configuration changed".into(),
@@ -63,7 +63,7 @@ pub async fn child(role: &str, path: &Path, revision: &str) -> Result<()> {
             let (_lock, server) = tokio::task::block_in_place(|| {
                 Ok::<_, Error>((
                     source.state_lock("developer-api")?,
-                    super::PreparedServer::load(path)?,
+                    super::PreparedServer::load_developer(path)?,
                 ))
             })?;
             server.run_with_lifecycle(lifecycle).await
@@ -540,7 +540,7 @@ fn stop_matches(command: &str, instance: Option<&str>) -> bool {
 
 async fn run_owned(path: &Path, instance: Option<&str>, confirmed: &mut bool) -> Result<()> {
     let (source, validation) = tokio::task::block_in_place(|| {
-        let source = ConfigurationService::open(path)?;
+        let source = ConfigurationService::open_developer(path)?;
         let validation = source.validate_saved()?;
         Ok::<_, Error>((source, validation))
     })?;

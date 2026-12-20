@@ -85,22 +85,27 @@ exact approvals and receipt checks; they are not general filesystem rollback.
 
 ## Single-user launch without cloud setup
 
-For the simplest source workflow, install the pinned build prerequisites, then
-run these commands from the clone:
+For the source workflow, install the pinned build prerequisites. Then run these
+commands from the clone:
 
 ```powershell
 .\dev.ps1 bootstrap
 .\dev.ps1 dev
 ```
 
-This builds the real connected browser and starts the application in the
-foreground. It does not need service configuration or administrator runtime
-access. On Linux, use `cargo task bootstrap` and `cargo task dev`.
+This builds the real connected browser and starts the selected developer
+configuration in the foreground. It asks before creating fresh developer state.
+On Windows, the default developer root is `%LOCALAPPDATA%\DomusDev`. Set
+`DOMUS_ROOT` to use a different private root. On Linux, the default is
+`$XDG_DATA_HOME/domus-dev`, or `$HOME/.local/share/domus-dev` when unset.
+Use `cargo task bootstrap` and `cargo task dev`.
+See the [developer workflow](docs/developer-workflow.md).
 The [Windows installation guide](docs/windows-services.md) describes the separate
 package and optional NSIS service setup. Services are off by default, and native
 deployment is deferred in [#17](https://github.com/PlagueHO/domus-obscura/issues/17).
 
-For a fresh first launch, run `domus serve` without a configuration argument.
+Separately, a direct `domus serve` launch without a configuration argument uses
+the application defaults described below. This is not the `dev` task.
 Open `http://127.0.0.1:8080`. This creates single-user configuration and starts
 the real browser application with the fixed `_anonymous` identity. This default
 mode needs no Azure, DNS, certificate, Entra registration, Node.js or infrastructure
@@ -115,7 +120,8 @@ First launch uses `%LOCALAPPDATA%\DomusObscura` on Windows and
 `$XDG_DATA_HOME/domus-obscura` on Linux. Linux falls back to
 `$HOME/.local/share/domus-obscura` when `XDG_DATA_HOME` is unset or empty.
 Use `domus serve --storage-root <absolute-application-storage>` to select a
-different private directory. First launch writes `config.json` at its root and
+different private directory. Alternatively, set `DOMUS_ROOT` to an absolute
+directory. The command-line path takes precedence. First launch writes `config.json` at its root and
 creates `state/state.db`. Relative configuration paths resolve from that root.
 Later launches load the existing configuration and state. Omitting the
 configuration argument does not reset authentication, providers, or certificates;
@@ -124,6 +130,9 @@ and interrupted `.config.json.pending` files are not replaced automatically.
 Without `config.json`, nonempty selected storage is refused before SQLite opens.
 Previous layouts are not adopted or moved. Select an empty directory for fresh setup.
 Provider services are disabled and system settings are read-only in a fresh default configuration.
+For a production service, use `domus serve --require-config` with `DOMUS_ROOT`,
+or pass the existing configuration file explicitly. An absent or invalid
+production configuration then fails startup.
 Configure local roots and optional services separately through the existing
 operator commands. No media operation is approved by starting the app.
 

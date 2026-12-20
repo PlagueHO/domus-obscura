@@ -721,7 +721,9 @@ read-only program filesystem. `/tmp` is a bounded temporary filesystem.
 One local named volume retains `/storage`. Fresh setup creates
 `/storage/application/config.json` and `/storage/application/state/state.db`. Optional cache, staging and
 certificate directories are children of the same application directory.
-The API uses `serve --storage-root /storage/application`. The worker uses the same
+The image defaults to `DOMUS_ROOT=/storage/application`. The API and worker use
+that root inside their containers.
+A host `DOMUS_ROOT` does not select or relocate the named volume. Both use the same
 `/storage/application/config.json`. The extra child keeps the application's setup
 parent on the supported volume, not on the container's overlay filesystem.
 Existing configuration is operator-managed and read-only

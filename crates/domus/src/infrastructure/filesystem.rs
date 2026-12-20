@@ -68,7 +68,14 @@ pub(crate) fn read_file_in(
     maximum: u64,
     sensitive: bool,
 ) -> Result<Vec<u8>> {
-    read_checked_file_in(directory, name, maximum, sensitive, require_local_file)
+    read_checked_file_in(
+        directory,
+        name,
+        maximum,
+        sensitive,
+        require_local_file,
+        true,
+    )
 }
 
 /// Installed browser bytes can use a read-only Linux image layer. This does
@@ -78,7 +85,29 @@ pub(crate) fn read_browser_file_in(
     name: &OsStr,
     maximum: u64,
 ) -> Result<Vec<u8>> {
-    read_checked_file_in(directory, name, maximum, false, require_browser_filesystem)
+    read_checked_file_in(
+        directory,
+        name,
+        maximum,
+        false,
+        require_browser_filesystem,
+        true,
+    )
+}
+
+pub(crate) fn read_developer_browser_file_in(
+    directory: &LibraryDirectory,
+    name: &OsStr,
+    maximum: u64,
+) -> Result<Vec<u8>> {
+    read_checked_file_in(
+        directory,
+        name,
+        maximum,
+        false,
+        require_browser_filesystem,
+        false,
+    )
 }
 
 fn read_checked_file_in(
@@ -87,6 +116,7 @@ fn read_checked_file_in(
     maximum: u64,
     sensitive: bool,
     check_filesystem: fn(&std::fs::File) -> Result<()>,
+    check_permissions: bool,
 ) -> Result<Vec<u8>> {
     let limit = maximum
         .checked_add(1)
@@ -94,7 +124,9 @@ fn read_checked_file_in(
     check_filesystem(&directory.directory_file()?)?;
     let file = directory.open_file(name)?;
     check_filesystem(&file)?;
-    super::permissions::FilePermissions::current()?.check(&file, sensitive)?;
+    if check_permissions {
+        super::permissions::FilePermissions::current()?.check(&file, sensitive)?;
+    }
     let mut bytes = Vec::new();
     file.take(limit).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > maximum {

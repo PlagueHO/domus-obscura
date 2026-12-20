@@ -15,7 +15,8 @@ expectations. Saved bindings contain immutable logical root definitions, not
 runtime provider paths or ancestors above the selected boundary. Configuration
 references resolve relative to the main configuration file, not the working
 directory. Personal startup selects the agreed OS directory, with
-`serve --storage-root` as an explicit override. Fresh setup
+`DOMUS_ROOT` or `serve --storage-root` as an explicit override. A command-line
+selection takes precedence. Fresh setup
 creates `config.json` and `state/state.db`. Omitted database, enabled-cache,
 acquisition-staging and managed-certificate paths use their relative role
 defaults. Optional services remain disabled when omitted.
@@ -339,12 +340,12 @@ Reject a configured relationship when that separation cannot be established.
 | Windows installed services                  | `%PROGRAMDATA%\DomusObscura`                                                       |
 | Linux personal use                          | `$XDG_DATA_HOME/domus-obscura`, falling back to `$HOME/.local/share/domus-obscura` |
 | Linux installed services                    | `/var/lib/domus-obscura`                                                           |
-| Linux containers, on Linux or Windows hosts | `/var/lib/domus-obscura`                                                           |
-| Windows containers                          | `C:\ProgramData\DomusObscura`                                                      |
+| Linux containers, on Linux or Windows hosts | `/storage/application` in the Compose volume                                       |
 
-These are defaults, not mandatory locations. Explicit startup overrides remain
-available. Choosing service defaults does not install services, create accounts,
-or grant host permissions.
+Personal paths are defaults. Installed-service paths are recommended locations;
+the service configuration selects the actual path. Compose sets its container
+path explicitly. Explicit startup overrides remain available. Choosing service
+paths does not install services, create accounts, or grant host permissions.
 
 Containers must retain the required application data outside the replaceable
 container filesystem. They can present the same logical structure through

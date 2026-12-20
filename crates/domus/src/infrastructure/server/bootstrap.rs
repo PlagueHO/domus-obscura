@@ -20,7 +20,12 @@ const APPLICATION_DIRECTORY: &str = if cfg!(windows) {
 const CONFIGURATION: &str = "config.json";
 const PENDING_CONFIGURATION: &str = ".config.json.pending";
 
-pub(super) fn prepare() -> Result<PreparedServer> {
+pub(super) fn storage_root() -> Result<PathBuf> {
+    if let Some(root) = std::env::var_os("DOMUS_ROOT") {
+        let root = PathBuf::from(root);
+        crate::infrastructure::local_file::validate_reference(&root)?;
+        return Ok(root);
+    }
     let parent = if cfg!(windows) {
         std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
     } else {
@@ -35,7 +40,13 @@ pub(super) fn prepare() -> Result<PreparedServer> {
     .ok_or_else(|| {
         Error::InvalidInput("local application-data directory is not configured".into())
     })?;
-    prepare_at(&parent.join(APPLICATION_DIRECTORY))
+    let root = parent.join(APPLICATION_DIRECTORY);
+    crate::infrastructure::local_file::validate_reference(&root)?;
+    Ok(root)
+}
+
+pub(super) fn prepare() -> Result<PreparedServer> {
+    prepare_at(&storage_root()?)
 }
 
 pub(super) fn prepare_at(root: &Path) -> Result<PreparedServer> {
@@ -46,7 +57,7 @@ pub(super) fn prepare_at(root: &Path) -> Result<PreparedServer> {
         .ok_or_else(|| {
             Error::InvalidInput("application storage requires a named directory".into())
         })?;
-    let assets = browser_assets()?;
+    let assets = browser_assets(false)?;
     ensure_parent(parent)?;
     prepare_root(root, &assets)
 }
@@ -83,7 +94,7 @@ fn browser_assets_path() -> Result<PathBuf> {
     }
 }
 
-fn browser_assets() -> Result<PathBuf> {
+fn browser_assets(developer: bool) -> Result<PathBuf> {
     let assets = browser_assets_path()?;
     if !cfg!(debug_assertions) && !assets.is_dir() {
         return Err(Error::InvalidInput(
@@ -91,7 +102,11 @@ fn browser_assets() -> Result<PathBuf> {
         ));
     }
     // Validate assets before creating any persistent state.
-    crate::infrastructure::browser::BrowserAssets::load(&assets)?;
+    if developer {
+        crate::infrastructure::browser::BrowserAssets::load_for_developer(&assets, None)?;
+    } else {
+        crate::infrastructure::browser::BrowserAssets::load(&assets)?;
+    }
     Ok(assets)
 }
 
@@ -169,20 +184,8 @@ pub(super) fn initialize_developer_at(root: &Path) -> Result<PathBuf> {
     let parent = root
         .parent()
         .ok_or(Error::InvalidInput("setup parent missing".into()))?;
-    let directory = LibraryDirectory::open(parent)?;
-    let name = root
-        .file_name()
-        .ok_or(Error::InvalidInput("setup name missing".into()))?;
-    match directory.symlink_metadata(name) {
-        Ok(_) => {
-            return Err(Error::Conflict(
-                "fresh developer target exists; nothing was changed".into(),
-            ));
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error.into()),
-    }
-    Ok(initialize_root_options(root, &browser_assets()?, true, true)?.0)
+    ensure_parent(parent)?;
+    Ok(initialize_root_options(root, &browser_assets(true)?, true, true)?.0)
 }
 
 fn initialize_root_options(

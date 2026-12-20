@@ -312,6 +312,186 @@ fn serve_storage_override_rejects_relative_paths_without_creating_state()
 }
 
 #[test]
+fn init_selects_environment_root_and_explicit_root_takes_precedence()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = tempdir()?;
+    let environment = fixture.path().join("environment");
+    let explicit = fixture.path().join("explicit");
+    let first = Command::new(env!("CARGO_BIN_EXE_domus"))
+        .arg("init")
+        .env("DOMUS_ROOT", &environment)
+        .output()?;
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    assert!(environment.join("config.json").is_file());
+    assert!(environment.join("state").join("state.db").is_file());
+
+    let second = Command::new(env!("CARGO_BIN_EXE_domus"))
+        .args(["init", "--storage-root"])
+        .arg(&explicit)
+        .env("DOMUS_ROOT", "invalid-relative-root")
+        .output()?;
+    assert!(
+        second.status.success(),
+        "{}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    assert!(explicit.join("config.json").is_file());
+    assert!(explicit.join("state").join("state.db").is_file());
+    Ok(())
+}
+
+#[test]
+fn developer_init_uses_the_selected_root_without_creating_a_library()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = tempdir()?;
+    let bin = fixture.path().join("bin");
+    let assets = bin.join("browser");
+    std::fs::create_dir_all(assets.join("assets"))?;
+    std::fs::write(
+        assets.join("index.html"),
+        "<!doctype html><title>Domus</title>",
+    )?;
+    let executable = bin.join(if cfg!(windows) { "domus.exe" } else { "domus" });
+    std::fs::copy(env!("CARGO_BIN_EXE_domus"), &executable)?;
+    let root = fixture.path().join("developer");
+    std::fs::create_dir(&root)?;
+    let output = Command::new(&executable)
+        .args(["developer-init", "--confirm-fresh"])
+        .arg(&root)
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(root.join("config.json").is_file());
+    assert!(root.join("state").join("state.db").is_file());
+    assert!(!root.join("application").exists());
+    assert!(!root.join("developer-library").exists());
+
+    let occupied = fixture.path().join("occupied");
+    std::fs::create_dir(&occupied)?;
+    std::fs::write(occupied.join("retained"), b"keep")?;
+    let output = Command::new(&executable)
+        .args(["developer-init", "--confirm-fresh"])
+        .arg(&occupied)
+        .output()?;
+    assert!(!output.status.success());
+    assert_eq!(std::fs::read(occupied.join("retained"))?, b"keep");
+    assert_eq!(std::fs::read_dir(occupied)?.count(), 1);
+    Ok(())
+}
+
+#[test]
+fn serve_selects_environment_root_and_explicit_root_takes_precedence()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = tempdir()?;
+    let bin = fixture.path().join("bin");
+    let assets = bin.join("browser");
+    std::fs::create_dir_all(assets.join("assets"))?;
+    std::fs::write(
+        assets.join("index.html"),
+        "<!doctype html><title>Domus</title>",
+    )?;
+    let executable = bin.join(if cfg!(windows) { "domus.exe" } else { "domus" });
+    std::fs::copy(env!("CARGO_BIN_EXE_domus"), &executable)?;
+    let selected = fixture.path().join("selected");
+    std::fs::create_dir(&selected)?;
+    std::fs::write(selected.join("retained"), b"keep")?;
+    let unused = fixture.path().join("unused");
+
+    for (environment, explicit) in [(&selected, None), (&unused, Some(&selected))] {
+        let mut command = Command::new(&executable);
+        command.arg("serve").env("DOMUS_ROOT", environment);
+        if let Some(root) = explicit {
+            command.arg("--storage-root").arg(root);
+        }
+        let output = command.output()?;
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("application storage contains existing state"),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(std::fs::read(selected.join("retained"))?, b"keep");
+        assert!(!unused.exists());
+    }
+
+    let output = Command::new(&executable)
+        .arg("serve")
+        .env("DOMUS_ROOT", "relative-storage")
+        .output()?;
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("absolute paths"));
+    Ok(())
+}
+
+#[test]
+fn worker_requires_existing_configuration_in_selected_root()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = tempdir()?;
+    let root = fixture.path().join("missing");
+    for arguments in [vec!["worker"], vec!["worker", "--storage-root", "relative"]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_domus"))
+            .args(arguments)
+            .env("DOMUS_ROOT", &root)
+            .output()?;
+        assert!(!output.status.success());
+        assert!(!root.exists());
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_domus"))
+        .arg("init")
+        .env("DOMUS_ROOT", &root)
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_domus"))
+        .arg("worker")
+        .env("DOMUS_ROOT", &root)
+        .output()?;
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("production_worker is not configured"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
+#[test]
+fn serve_require_config_never_initializes_selected_root() -> Result<(), Box<dyn std::error::Error>>
+{
+    let fixture = tempdir()?;
+    let root = fixture.path().join("missing");
+    let output = Command::new(env!("CARGO_BIN_EXE_domus"))
+        .args(["serve", "--require-config"])
+        .env("DOMUS_ROOT", &root)
+        .output()?;
+    assert!(!output.status.success());
+    assert!(!root.exists());
+
+    std::fs::create_dir(&root)?;
+    let config = root.join("config.json");
+    std::fs::write(&config, b"invalid secure configuration")?;
+    let output = Command::new(env!("CARGO_BIN_EXE_domus"))
+        .args(["serve", "--require-config"])
+        .env("DOMUS_ROOT", &root)
+        .output()?;
+    assert!(!output.status.success());
+    assert_eq!(std::fs::read(config)?, b"invalid secure configuration");
+    assert_eq!(std::fs::read_dir(root)?.count(), 1);
+    Ok(())
+}
+
+#[test]
 fn job_history_never_creates_or_upgrades_state() -> Result<(), Box<dyn std::error::Error>> {
     let state = tempdir()?;
     let database = state.path().join("history.db");

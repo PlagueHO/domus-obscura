@@ -115,7 +115,8 @@ membership to resolve an access error.
 
 For a source checkout, install the approved build prerequisites first. Use the
 repository tool pins. Bootstrap restores dependencies; it does not install host
-tools.
+tools. The [developer workflow](developer-workflow.md) uses a separate default
+developer root on Windows and Linux. Set `DOMUS_ROOT` to select another root.
 
 ```powershell
 .\dev.ps1 bootstrap
@@ -129,7 +130,8 @@ cargo task bootstrap
 cargo task dev
 ```
 
-The development task builds the real browser and starts the foreground API.
+The development task builds the real browser and uses the selected existing
+configuration and native supervisor.
 The separate sample browser harness is not an operating mode for an existing
 library.
 
@@ -185,6 +187,8 @@ First launch uses `%LOCALAPPDATA%\DomusObscura` on Windows and
 `$XDG_DATA_HOME/domus-obscura` on Linux. An unset or empty `XDG_DATA_HOME` selects
 `$HOME/.local/share/domus-obscura`. To override this root, use
 `domus serve --storage-root <absolute-application-storage>`.
+Alternatively, set `DOMUS_ROOT` to an absolute application storage directory.
+The command-line root or configuration file takes precedence.
 First launch creates `config.json` and `state/state.db`. Later launches reuse them.
 Without `config.json`, nonempty selected storage is refused before SQLite opens.
 Use an empty directory for explicit fresh setup. Previous layouts and media stay untouched.
@@ -202,6 +206,10 @@ behind a public proxy.
 
 Use an absolute path to the approved private backend JSON. The placeholders
 below are not literal paths. Replace them locally; do not publish private paths.
+For production, use `domus serve --require-config` with `DOMUS_ROOT`, or pass
+the configuration explicitly as shown below. Both reject missing configuration.
+A first launch through `DOMUS_ROOT` alone initializes single-user configuration
+when the selected root is empty.
 
 ```powershell
 $Configuration = '<absolute-private-configuration-file>'

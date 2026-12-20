@@ -212,8 +212,13 @@ pub struct PreparedServer {
 }
 
 impl PreparedServer {
-    /// No configuration selects only the explicit loopback single-user mode.
-    /// An explicitly supplied configuration never falls back after an error.
+    /// Resolve the application storage root from DOMUS_ROOT or the OS default.
+    pub fn storage_root() -> Result<PathBuf> {
+        bootstrap::storage_root()
+    }
+
+    /// A fresh storage root selects loopback single-user mode.
+    /// Existing configuration never falls back after an error.
     pub fn local() -> Result<Self> {
         bootstrap::prepare()
     }
@@ -234,6 +239,12 @@ impl PreparedServer {
         let (configuration_source, configuration, hostname) =
             configuration::ConfigurationService::load(path)?;
         Self::from_source(Arc::new(configuration_source), configuration, hostname)
+    }
+
+    fn load_developer(path: &Path) -> Result<Self> {
+        let (source, configuration, hostname) =
+            configuration::ConfigurationService::load_developer(path)?;
+        Self::from_source(Arc::new(source), configuration, hostname)
     }
 
     #[cfg(windows)]
@@ -397,8 +408,13 @@ impl PreparedServer {
         if let Some(root) = &configuration.browser_assets {
             let root = root.clone();
             let filesystem = database_source.filesystem()?.clone();
+            let developer = configuration_source.allows_developer_assets(&configuration);
             let browser = tokio::task::spawn_blocking(move || {
-                super::browser::BrowserAssets::load_for(&root, Some(&filesystem))
+                if developer {
+                    super::browser::BrowserAssets::load_for_developer(&root, Some(&filesystem))
+                } else {
+                    super::browser::BrowserAssets::load_for(&root, Some(&filesystem))
+                }
             })
             .await
             .map_err(|_| Error::Internal("browser asset task failed"))??;

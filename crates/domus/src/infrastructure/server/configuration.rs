@@ -373,6 +373,7 @@ pub struct BackendConfigurationResult {
 /// Opening it does not start a server, migrate SQLite, or activate saved changes.
 pub struct ConfigurationService {
     path: PathBuf,
+    developer_assets: bool,
     parent: NativeRoot,
     _directory: LibraryDirectory,
     pub(super) active: Configuration,
@@ -392,6 +393,10 @@ impl ConfigurationService {
     /// The caller owns the containing directory and must keep it private.
     pub fn open(path: &Path) -> Result<Self> {
         Self::load(path).map(|(service, _, _)| service)
+    }
+
+    pub(super) fn open_developer(path: &Path) -> Result<Self> {
+        Self::load_developer(path).map(|(service, _, _)| service)
     }
 
     /// Open only the state selected by this frozen host configuration.
@@ -538,6 +543,17 @@ impl ConfigurationService {
     }
 
     pub(crate) fn load(path: &Path) -> Result<(Self, Configuration, String)> {
+        Self::load_with_developer_assets(path, false)
+    }
+
+    pub(super) fn load_developer(path: &Path) -> Result<(Self, Configuration, String)> {
+        Self::load_with_developer_assets(path, true)
+    }
+
+    fn load_with_developer_assets(
+        path: &Path,
+        developer_assets: bool,
+    ) -> Result<(Self, Configuration, String)> {
         valid_reference(path)?;
         let bytes = crate::infrastructure::local_file::read_local(path, MAXIMUM, false)?;
         let mut configuration = Self::parse(&bytes)?;
@@ -549,7 +565,8 @@ impl ConfigurationService {
         );
         let hostname = Self::normalize(&mut configuration).map_err(configuration_error)?;
         Self::check_references(&configuration).map_err(configuration_error)?;
-        let service = Self::new(path, &bytes, configuration.clone())?;
+        let mut service = Self::new(path, &bytes, configuration.clone())?;
+        service.developer_assets = developer_assets;
         Ok((service, configuration, hostname))
     }
 
@@ -628,6 +645,7 @@ impl ConfigurationService {
             })?;
         let mut service = Self {
             path: path.to_owned(),
+            developer_assets: false,
             parent,
             _directory: directory,
             active,
@@ -1651,11 +1669,19 @@ impl ConfigurationService {
             } else {
                 crate::infrastructure::local_file::protect_files(store, &[assets])?;
             }
-            crate::infrastructure::browser::BrowserAssets::load_for(
-                assets,
-                store.selected_filesystem(),
-            )?;
+            if self.allows_developer_assets(configuration) {
+                crate::infrastructure::browser::BrowserAssets::load_for_developer(
+                    assets,
+                    store.selected_filesystem(),
+                )?;
+            } else {
+                crate::infrastructure::browser::BrowserAssets::load_for(
+                    assets,
+                    store.selected_filesystem(),
+                )?;
+            }
         }
+
         if let Some(local) = &configuration.local_acquisition {
             local.validate(store, &configuration.services)?;
         }
@@ -1685,6 +1711,10 @@ impl ConfigurationService {
             }
         }
         Ok(())
+    }
+
+    pub(super) fn allows_developer_assets(&self, configuration: &Configuration) -> bool {
+        self.developer_assets && !matches!(configuration.environment, Environment::Production)
     }
 
     fn check_certificate_layout(

@@ -1,6 +1,8 @@
 //! Immutable, bounded browser assets loaded before the listener starts. Request
 //! paths select map keys only; they never enter filesystem APIs.
-use super::filesystem::{FilesystemClient, LibraryDirectory, read_browser_file_in};
+use super::filesystem::{
+    FilesystemClient, LibraryDirectory, read_browser_file_in, read_developer_browser_file_in,
+};
 use crate::{Error, Result};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -21,6 +23,31 @@ impl BrowserAssets {
         root: &Path,
         filesystem: Option<&Arc<FilesystemClient>>,
     ) -> Result<Self> {
+        Self::load_with_policy(root, filesystem, false)
+    }
+
+    pub(crate) fn load_for_developer(
+        root: &Path,
+        filesystem: Option<&Arc<FilesystemClient>>,
+    ) -> Result<Self> {
+        let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .ok_or(Error::Internal("development workspace root is missing"))?
+            .join("frontend")
+            .join("dist-app");
+        Self::load_with_policy(
+            root,
+            filesystem,
+            cfg!(debug_assertions) && root == workspace,
+        )
+    }
+
+    fn load_with_policy(
+        root: &Path,
+        filesystem: Option<&Arc<FilesystemClient>>,
+        trust_workspace: bool,
+    ) -> Result<Self> {
         if !root.is_absolute() {
             return Err(Error::InvalidInput(
                 "browser asset directory must be absolute".into(),
@@ -31,7 +58,12 @@ impl BrowserAssets {
             filesystem.require_non_media_input(&directory)?;
         }
         let mut files = HashMap::new();
-        let index = read_browser_file_in(&directory, std::ffi::OsStr::new("index.html"), 65_536)?;
+        let read = if trust_workspace {
+            read_developer_browser_file_in
+        } else {
+            read_browser_file_in
+        };
+        let index = read(&directory, std::ffi::OsStr::new("index.html"), 65_536)?;
         let mut total = index.len();
         files.insert("/".into(), ("text/html; charset=utf-8", index));
         let assets = directory.open_directory(&crate::domain::LibraryPath::parse("assets")?)?;
@@ -68,8 +100,7 @@ impl BrowserAssets {
                     ));
                 }
             };
-            let bytes =
-                read_browser_file_in(&assets, std::ffi::OsStr::new(&name), 8 * 1024 * 1024)?;
+            let bytes = read(&assets, std::ffi::OsStr::new(&name), 8 * 1024 * 1024)?;
             total += bytes.len();
             if total > 16 * 1024 * 1024 {
                 return Err(Error::InvalidInput("browser assets exceed 16 MiB".into()));
@@ -120,6 +151,8 @@ mod tests {
             BrowserAssets::load(root.path()),
             Err(Error::InvalidInput(_))
         ));
+        assert!(BrowserAssets::load_with_policy(root.path(), None, true).is_ok());
+        assert!(BrowserAssets::load_for_developer(root.path(), None).is_err());
         Ok(())
     }
 
