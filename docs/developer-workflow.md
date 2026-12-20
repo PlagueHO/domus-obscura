@@ -269,13 +269,13 @@ aspire otel logs api --apphost dev\AppHost\AppHost.csproj --limit 10
 
 ```powershell
 .\dev.ps1 dev-aspire-check
-.\dev.ps1 test --package domus --lib --features development-aspire development_
+.\dev.ps1 test --lib --features development-aspire
 ```
 
 On Linux, use the same task arguments with `cargo task`.
 The generated check uses fresh private temporary state and disabled providers.
-It copies built browser assets into the private fixture, so asset permission
-checks do not depend on checkout ACLs.
+It builds browser assets directly into the private fixture, so asset permission
+checks do not depend on checkout ACLs or a previous frontend build.
 It uses an installed Playwright Chromium, or installed Edge on Windows.
 It does not install a browser or use the sample-data harness.
 It checks real React and CSS hot reload, preserved component state, same-origin
