@@ -9,10 +9,11 @@ mod state_cli;
 const USAGE: &str = "Usage:
   domus version
   domus contracts <output-directory>
-  domus init --storage-root <absolute-application-storage>
+  domus init [--storage-root <absolute-application-storage>]
   domus api-preview <absolute-configuration-file>
   domus serve [absolute-configuration-file]
   domus serve --storage-root <absolute-application-storage>
+  domus serve --require-config
   domus systemd-service <api|worker> <absolute-configuration-file>
   domus windows-service <api|worker> <absolute-configuration-file>
   domus windows-service-policy <api|worker> <enable|disable>
@@ -30,7 +31,8 @@ const USAGE: &str = "Usage:
   domus certificate-bootstrap <absolute-configuration-file>
   domus certificate-recover <absolute-configuration-file> <resume|pending|bindings|cleanup|cleanup-owned|archive|generation|restart>
   domus certificate-recover <absolute-configuration-file> <order|write|receipt> <verified-evidence>
-  domus worker <absolute-configuration-file>
+  domus worker [absolute-configuration-file]
+  domus worker --storage-root <absolute-application-storage>
   domus worker-once --host <absolute-host-configuration-file> <absolute-configuration-file>
   domus worker-check --host <absolute-host-configuration-file> <absolute-configuration-file>
   domus publish-new-once --host <absolute-host-configuration-file> <absolute-configuration-file>
@@ -80,7 +82,8 @@ const USAGE: &str = "Usage:
   domus scan --host <absolute-host-configuration-file> <location-id>
   domus browse --host <absolute-host-configuration-file> <location-id> <relative-folder> <after-id> <limit>
 
-serve without configuration uses single-user anonymous HTTP on loopback.
+DOMUS_ROOT selects application storage when no command-line path is supplied.
+Fresh serve configuration uses single-user anonymous HTTP on loopback.
 serve with configuration and api-preview never downgrade failed secure configuration.
 Production requires Entra. Explicit development mode uses _anonymous without sign-in.
 The worker and worker-once download only an approved album from an explicitly selected source.
@@ -806,6 +809,15 @@ fn run(args: &[String]) -> Result<()> {
                 }
             }
         }
+        [command] if command == "init" => {
+            let root = domus::infrastructure::server::PreparedServer::storage_root()?;
+            let configuration =
+                domus::infrastructure::server::PreparedServer::initialize_local_at(&root)?;
+            println!(
+                "Fresh application storage initialized: {}",
+                configuration.display()
+            );
+        }
         [command, flag, root] if command == "init" && flag == "--storage-root" => {
             let configuration = domus::infrastructure::server::PreparedServer::initialize_local_at(
                 Path::new(root),
@@ -817,6 +829,17 @@ fn run(args: &[String]) -> Result<()> {
         }
         [command] if command == "serve" => {
             let prepared = domus::infrastructure::server::PreparedServer::local()?;
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .max_blocking_threads(4)
+                .enable_all()
+                .build()?
+                .block_on(prepared.run())?;
+        }
+        [command, flag] if command == "serve" && flag == "--require-config" => {
+            let root = domus::infrastructure::server::PreparedServer::storage_root()?;
+            let prepared =
+                domus::infrastructure::server::PreparedServer::load(&root.join("config.json"))?;
             tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(2)
                 .max_blocking_threads(4)
@@ -852,14 +875,22 @@ fn run(args: &[String]) -> Result<()> {
             let outcome = worker.run()?;
             println!("{}", serde_json::to_string(&outcome)?);
         }
-        [command, configuration] if command == "worker" => {
-            let worker = domus::infrastructure::production_worker::PreparedProductionWorker::load(
-                Path::new(configuration),
+        [command] if command == "worker" => {
+            run_production_worker(
+                &domus::infrastructure::server::PreparedServer::storage_root()?.join("config.json"),
             )?;
-            tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()?
-                .block_on(worker.run())?;
+        }
+        [command, flag, root] if command == "worker" && flag == "--storage-root" => {
+            let root = Path::new(root);
+            if !root.is_absolute() {
+                return Err(Error::InvalidInput(
+                    "The application storage root must be absolute".into(),
+                ));
+            }
+            run_production_worker(&root.join("config.json"))?;
+        }
+        [command, configuration] if command == "worker" => {
+            run_production_worker(Path::new(configuration))?;
         }
         [command, flag, host, configuration] if command == "worker-check" && flag == "--host" => {
             let report = domus::infrastructure::worker::PreparedWorker::check(
@@ -993,6 +1024,15 @@ fn run(args: &[String]) -> Result<()> {
         _ => return Err(Error::InvalidInput(USAGE.into())),
     }
     Ok(())
+}
+
+fn run_production_worker(configuration: &Path) -> Result<()> {
+    let worker =
+        domus::infrastructure::production_worker::PreparedProductionWorker::load(configuration)?;
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(worker.run())
 }
 
 fn json_file<T: serde::de::DeserializeOwned>(

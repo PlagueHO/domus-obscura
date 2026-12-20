@@ -51,11 +51,11 @@ LABEL org.opencontainers.image.source="https://github.com/PlagueHO/domus-obscura
     org.opencontainers.image.version="0.1.0" \
     org.opencontainers.image.description="Domus Obscura Rust API, worker, and connected browser" \
     io.domus.source.dirty="$DOMUS_SOURCE_DIRTY"
-ENV HOME=/storage LANG=C.UTF-8 \
+ENV HOME=/storage LANG=C.UTF-8 DOMUS_ROOT=/storage/application \
     DOMUS_HEALTH_URL=http://127.0.0.1:8080/
 WORKDIR /opt/domus-obscura
 USER 1000:1000
 HEALTHCHECK --interval=5s --timeout=5s --start-period=30s --retries=6 CMD ["domus-health"]
 STOPSIGNAL SIGTERM
 ENTRYPOINT ["/opt/domus-obscura/domus"]
-CMD ["serve", "--storage-root", "/storage/application"]
+CMD ["serve"]

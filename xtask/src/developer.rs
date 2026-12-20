@@ -1,6 +1,6 @@
 use std::env;
 use std::error::Error;
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::io::{BufRead, BufReader, IsTerminal, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::process::Stdio;
@@ -26,6 +26,8 @@ fn aspire_native() -> Result<PathBuf, Box<dyn Error>> {
     prepare_aspire_native(binary, |missing| {
         if missing {
             super::run(&["build".into()])?;
+        } else {
+            super::pnpm(&["--dir", "frontend", "run", "build:app"])?;
         }
         super::cargo(&[
             "build",
@@ -46,26 +48,98 @@ fn prepare_aspire_native(
     binary()
 }
 
-fn root() -> Result<PathBuf, Box<dyn Error>> {
-    let root = env::var_os("DOMUS_DEV_ROOT")
-        .map(PathBuf::from)
-        .ok_or("Set DOMUS_DEV_ROOT to an explicit absolute developer parent directory.")?;
+pub(super) fn root() -> Result<PathBuf, Box<dyn Error>> {
+    let root = selected_root(
+        env::var_os("DOMUS_ROOT"),
+        env::var_os("LOCALAPPDATA"),
+        env::var_os("XDG_DATA_HOME"),
+        env::var_os("HOME"),
+        cfg!(windows),
+    )
+    .ok_or("Set DOMUS_ROOT to an absolute application storage directory.")?;
     if !root.is_absolute() {
-        return Err("DOMUS_DEV_ROOT must be absolute.".into());
+        return Err("The developer root must be absolute.".into());
     }
     Ok(root)
 }
 
-fn configuration(args: &[String]) -> Result<PathBuf, Box<dyn Error>> {
+fn selected_root(
+    explicit: Option<std::ffi::OsString>,
+    local_app_data: Option<std::ffi::OsString>,
+    xdg_data_home: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+    windows: bool,
+) -> Option<PathBuf> {
+    explicit.map(PathBuf::from).or_else(|| {
+        if windows {
+            local_app_data
+                .filter(|path| !path.is_empty())
+                .map(|path| PathBuf::from(path).join("DomusDev"))
+        } else {
+            xdg_data_home
+                .filter(|path| !path.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| home.map(|path| PathBuf::from(path).join(".local").join("share")))
+                .map(|path| path.join("domus-dev"))
+        }
+    })
+}
+
+pub(super) fn launch_configuration(args: &[String]) -> Result<(PathBuf, bool), Box<dyn Error>> {
+    let path = configuration(args)?;
+    if path.try_exists()? {
+        return Ok((path, false));
+    }
+    if !args.is_empty() {
+        return Err(format!(
+            "Developer configuration does not exist: {}.",
+            path.display()
+        )
+        .into());
+    }
+    let root = root()?;
+    let stdin = std::io::stdin();
+    if !stdin.is_terminal() {
+        return Err("Fresh developer setup requires confirmation. Run dev-build, then dev-setup --confirm-fresh after reviewing the selected root.".into());
+    }
+    confirm_fresh(&root, &mut stdin.lock(), &mut std::io::stdout())?;
+    Ok((path, true))
+}
+
+fn confirm_fresh(root: &Path, input: &mut impl BufRead, output: &mut impl Write) -> TaskResult {
+    writeln!(
+        output,
+        "Fresh developer setup will create application state under {}. Existing targets are never replaced.",
+        root.display()
+    )?;
+    write!(output, "Type yes to continue: ")?;
+    output.flush()?;
+    let mut answer = String::new();
+    input.read_line(&mut answer)?;
+    if !answer.trim().eq_ignore_ascii_case("yes") {
+        return Err("Fresh developer setup was not confirmed. Nothing was changed.".into());
+    }
+    Ok(())
+}
+
+pub(super) fn configuration(args: &[String]) -> Result<PathBuf, Box<dyn Error>> {
+    configuration_from(
+        args,
+        if args.is_empty() {
+            root()?
+        } else {
+            PathBuf::new()
+        },
+    )
+}
+
+fn configuration_from(args: &[String], root: PathBuf) -> Result<PathBuf, Box<dyn Error>> {
     if args.len() > 1 {
         return Err("Pass at most one absolute configuration path.".into());
     }
     let path = match args.first() {
         Some(path) => PathBuf::from(path),
-        None => match env::var_os("DOMUS_DEV_CONFIG") {
-            Some(path) => PathBuf::from(path),
-            None => root()?.join("application").join("config.json"),
-        },
+        None => root.join("config.json"),
     };
     if !path.is_absolute() {
         return Err("The developer configuration path must be absolute.".into());
@@ -311,6 +385,11 @@ pub fn run(args: &[String]) -> TaskResult {
             Ok(())
         }
         "dev-aspire" | "dev-aspire-check" => {
+            let selected = if args[0] == "dev-aspire" {
+                Some(launch_configuration(&args[1..])?)
+            } else {
+                None
+            };
             run(&["dev-aspire-doctor".into()])?;
             let native = aspire_native()?;
             let fixture = if args[0] == "dev-aspire-check" {
@@ -353,7 +432,14 @@ pub fn run(args: &[String]) -> TaskResult {
                     std::fs::write(&configuration, serde_json::to_vec_pretty(&document)?)?;
                     configuration
                 }
-                None => configuration(&args[1..])?,
+                None => {
+                    let (configuration, fresh) =
+                        selected.ok_or("Developer configuration selection is missing.")?;
+                    if fresh {
+                        run(&["dev-setup".into(), "--confirm-fresh".into()])?;
+                    }
+                    configuration
+                }
             };
             let directory = Path::new("dev").join("AppHost");
             let control_directory = super::private_fixture::tempdir()?;
@@ -407,23 +493,13 @@ pub fn run(args: &[String]) -> TaskResult {
                         .into(),
                 );
             }
+            configuration(&[])?;
             let root = root()?;
-            if cfg!(windows) {
-                execute(
-                    Command::new("pwsh")
-                        .args(["-NoProfile", "-File"])
-                        .arg(Path::new("scripts").join("local-setup.ps1"))
-                        .arg("-Directory")
-                        .arg(root)
-                        .args(["-UseExistingParent", "-SingleUserHttp", "-Port", "8080"]),
-                )
-            } else {
-                execute(
-                    Command::new(binary()?)
-                        .args(["developer-init", "--confirm-fresh"])
-                        .arg(root.join("application")),
-                )
-            }
+            execute(
+                Command::new(binary()?)
+                    .args(["developer-init", "--confirm-fresh"])
+                    .arg(root),
+            )
         }
         "dev-inspect" | "dev-run" | "dev-stop" | "dev-restart" | "dev-status" | "dev-logs" => {
             let configuration = configuration(&args[1..])?;
@@ -462,9 +538,11 @@ pub fn run(args: &[String]) -> TaskResult {
 }
 
 fn compose() -> Result<Command, Box<dyn Error>> {
-    let project = env::var("DOMUS_DEV_DOCKER_PROJECT").map_err(
-        |_| "Set DOMUS_DEV_DOCKER_PROJECT to the explicit persistent developer deployment name.",
-    )?;
+    let project = match env::var("DOMUS_DEV_DOCKER_PROJECT") {
+        Ok(project) => project,
+        Err(env::VarError::NotPresent) => "domus-obscura-dev".into(),
+        Err(error) => return Err(error.into()),
+    };
     if project.is_empty()
         || project.len() > 48
         || !project
@@ -722,6 +800,66 @@ fn verify_docker_probe(probe: &serde_json::Value) -> TaskResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn developer_root_defaults_only_when_no_root_is_selected() {
+        let parent = std::env::temp_dir();
+        let explicit = parent.join("selected");
+        assert_eq!(
+            selected_root(
+                None,
+                Some(parent.clone().into_os_string()),
+                None,
+                None,
+                true
+            ),
+            Some(parent.join("DomusDev"))
+        );
+        assert_eq!(
+            selected_root(
+                Some(explicit.clone().into_os_string()),
+                Some(parent.clone().into_os_string()),
+                None,
+                None,
+                true
+            ),
+            Some(explicit)
+        );
+        assert_eq!(
+            selected_root(
+                None,
+                None,
+                Some(parent.clone().into_os_string()),
+                None,
+                false
+            ),
+            Some(parent.join("domus-dev"))
+        );
+    }
+
+    #[test]
+    fn fresh_setup_requires_explicit_confirmation() -> TaskResult {
+        let root = std::env::temp_dir().join("domus-developer-root");
+        let mut output = Vec::new();
+        confirm_fresh(&root, &mut b"yes\n".as_slice(), &mut output)?;
+        assert!(String::from_utf8(output)?.contains("Existing targets are never replaced"));
+        assert!(confirm_fresh(&root, &mut b"no\n".as_slice(), &mut Vec::new()).is_err());
+        assert!(confirm_fresh(&root, &mut b"".as_slice(), &mut Vec::new()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn developer_configuration_uses_root_or_explicit_path() -> TaskResult {
+        let root = std::env::temp_dir().join("domus-developer-root");
+        let expected = root.join("config.json");
+        let other = root.join("other.json");
+        assert_eq!(configuration_from(&[], root.clone())?, expected);
+        assert_eq!(
+            configuration_from(&[other.to_string_lossy().into_owned()], root)?,
+            other
+        );
+        Ok(())
+    }
 
     #[test]
     fn aspire_failure_keeps_only_apphost_exception_and_stack() {

@@ -20,18 +20,16 @@ prerequisites installed, run:
 .\dev.ps1 dev
 ```
 
-Open `http://127.0.0.1:8080`. The development task builds the real connected
-browser and starts `domus serve` in the foreground. It needs no service account,
-service registration, backend configuration, certificate, Azure, or Entra setup.
-Ctrl+C uses the normal stop path. Rebuild and restart after frontend edits.
+The development task builds the real connected browser and starts the selected
+configuration through the native supervisor. Ctrl+C uses the normal stop path.
+Rebuild and restart after frontend edits.
 
 Rust, Node.js, pnpm, MSVC with the Windows SDK, and CMake are build prerequisites.
 Use the repository pins. The launcher selects the complete MSVC environment.
 Bootstrap restores packages; it does not install system tools.
 
-First launch creates private state under the current user's `LOCALAPPDATA`.
-The `DomusObscura` child contains `config.json` and `state\state.db`.
-It does not start a worker, enable providers, approve work, or change media.
+The `dev` task defaults to `%LOCALAPPDATA%\DomusDev`. Set `DOMUS_ROOT` to
+select a different private root. See [developer workflow](developer-workflow.md).
 Existing explicit secure configuration never falls back to anonymous HTTP.
 See [local development](local-development.md) for optional configured HTTPS.
 

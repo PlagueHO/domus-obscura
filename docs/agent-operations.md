@@ -398,12 +398,16 @@ DNS, TLS and Entra are optional. Default provider services are disabled.
 Personal defaults use `%LOCALAPPDATA%\DomusObscura` on Windows and
 `$XDG_DATA_HOME/domus-obscura` on Linux, with `$HOME/.local/share/domus-obscura`
 as the Linux fallback. `serve --storage-root <absolute-application-storage>`
-selects an explicit root. Fresh setup creates `config.json` and `state/state.db`.
+selects an explicit root. `DOMUS_ROOT` selects an absolute root when no
+command-line path is supplied. Fresh setup creates `config.json` and `state/state.db`.
 It refuses nonempty selected storage without `config.json`, including old
 configuration names, pending files and state directories. Never adopt or reset them.
 Keep Host, Origin, CSRF, peer and connection limits active without HSTS or OAuth
 cookies. An explicit configuration argument never falls back after failure.
 Existing secure configurations retain their mode and validation requirements.
+Production services must use `serve --require-config` with the selected root,
+or pass the existing configuration explicitly. Missing configuration then
+fails instead of starting a fresh single-user instance.
 
 `domus init --storage-root <absolute-application-storage>` creates only fresh
 private configuration and state. It needs no browser build and starts no listener

@@ -390,6 +390,7 @@ impl ConfigurationService {
             }
         };
         let path = self.path.clone();
+        let developer_assets = self.developer_assets;
         drop(self);
         let candidate = match prepared.validate().and_then(|candidate| {
             let selected = candidate
@@ -419,7 +420,7 @@ impl ConfigurationService {
         }) {
             Ok(candidate) => candidate,
             Err(error) => {
-                let unchanged = Self::open(&path)?;
+                let unchanged = Self::load_with_developer_assets(&path, developer_assets)?.0;
                 unchanged
                     .open_store(StoreOpenMode::Existing)?
                     .fail_primary_library_change(id, &error.to_string())?;
@@ -487,6 +488,7 @@ impl ConfigurationService {
             expected,
             directory,
             pending: format!(".domus-primary-{id}.pending"),
+            developer_assets: self.developer_assets,
         })
     }
 

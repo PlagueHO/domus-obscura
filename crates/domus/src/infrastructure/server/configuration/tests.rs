@@ -116,6 +116,22 @@ fn section_command(
 }
 
 #[test]
+fn developer_asset_policy_excludes_production_and_normal_launches() -> TestResult {
+    let fixture = Fixture::new(false)?;
+    let developer = ConfigurationService::open_developer(&fixture.path)?;
+    assert!(developer.allows_developer_assets(&developer.active));
+    assert!(
+        !fixture
+            .source
+            .allows_developer_assets(&fixture.source.active)
+    );
+    let mut production = developer.active.clone();
+    production.environment = Environment::Production;
+    assert!(!developer.allows_developer_assets(&production));
+    Ok(())
+}
+
+#[test]
 fn backend_configuration_relative_paths_use_the_configuration_directory() -> TestResult {
     let fixture = Fixture::new(false)?;
     let mut document: Value = serde_json::from_slice(&std::fs::read(&fixture.path)?)?;

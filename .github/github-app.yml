@@ -8,7 +8,9 @@ scripts:
   - name: "Native: Build application"
     command: node scripts/developer-command.mjs dev-build
   - name: "Native: Run application"
-    command: node scripts/developer-command.mjs dev-run
+    command: node scripts/developer-command.mjs dev
+  - name: "Aspire: Run application"
+    command: node scripts/developer-command.mjs dev-aspire
   - name: "Native: Stop application safely"
     command: node scripts/developer-command.mjs dev-stop
   - name: "Native: Restart application safely"

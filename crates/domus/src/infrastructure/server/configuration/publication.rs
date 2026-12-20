@@ -13,6 +13,7 @@ pub(super) struct PreparedConfigurationActivation {
     pub(super) expected: String,
     pub(super) directory: LibraryDirectory,
     pub(super) pending: String,
+    pub(super) developer_assets: bool,
 }
 
 impl PreparedConfigurationActivation {
@@ -27,7 +28,8 @@ impl PreparedConfigurationActivation {
         ConfigurationService::normalize(&mut configuration).map_err(super::configuration_error)?;
         ConfigurationService::check_references(&configuration)
             .map_err(super::configuration_error)?;
-        let source = ConfigurationService::new(&self.path, &self.bytes, configuration)?;
+        let mut source = ConfigurationService::new(&self.path, &self.bytes, configuration)?;
+        source.developer_assets = self.developer_assets;
         let store = source.open_store(StoreOpenMode::ReadCurrent)?;
         store.require_primary_library_idle()?;
         source.check_files(&source.active, &store)?;

@@ -103,9 +103,18 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
         }
         Some("contracts") => contracts(false),
         Some("dev") => {
+            if args.len() != 1 {
+                return Err("dev takes no arguments.".into());
+            }
+            let (configuration, fresh) = developer::launch_configuration(&[])?;
             toolchains()?;
             pnpm(&["--dir", "frontend", "run", "build:app"])?;
-            cargo(&["run", "--locked", "--package", "domus", "--", "serve"])
+            cargo(&["build", "--locked", "--package", "domus"])?;
+            if fresh {
+                developer::run(&["dev-setup".into(), "--confirm-fresh".into()])?;
+            }
+            let path = configuration.to_str().ok_or("Configuration path is not UTF-8.")?;
+            developer::run(&["dev-run".into(), path.into()])
         }
         Some("package-windows") | Some("installer-windows") => {
             toolchains()?;
