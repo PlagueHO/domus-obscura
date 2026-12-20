@@ -82,8 +82,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'AppHost formatting failed.' }
           dotnet build --no-restore
           if ($LASTEXITCODE -ne 0) { throw 'AppHost build failed.' }
-      - name: Check development-only Rust boundaries
-        run: cargo task test --lib --features development-aspire development_
+      - name: Check development-only Rust boundaries and telemetry
+        run: cargo task test --lib --features development-aspire
       - name: Check connected Aspire lifecycle and hot reload
         if: runner.os == 'Linux'
         run: cargo task dev-aspire-check

@@ -65,12 +65,16 @@ impl DevelopmentAssets {
             .try_acquire()
             .map_err(|_| Error::Conflict("development asset capacity reached".into()))?;
         let path = request.uri().path();
+        // Reject URL normalization before Vite can reinterpret a checked path.
+        let mut target = self.target.clone();
+        target.set_path(path);
         // Vite decodes module paths before it recognizes its filesystem namespace.
         let encoded_namespace = path
             .split('/')
             .nth(1)
             .is_some_and(|segment| segment.contains('%'));
         if request.method() != Method::GET
+            || target.path() != path
             || encoded_namespace
             || path == "/api"
             || path.starts_with("/api/")
@@ -97,8 +101,6 @@ impl DevelopmentAssets {
         {
             return Ok(StatusCode::FORBIDDEN.into_response());
         }
-        let mut target = self.target.clone();
-        target.set_path(path);
         target.set_query(request.uri().query());
         let mut upstream = self.client.get(target);
         if upgrade {
@@ -272,6 +274,14 @@ mod tests {
             (Method::GET, "/@%66s/private-config.js"),
             (Method::GET, "/%40fs/private-config.js"),
             (Method::GET, "/%61pi/private.js"),
+            (Method::GET, "/safe/../@fs/unapproved/source.ts"),
+            (Method::GET, "/safe/%2e%2e/@fs/unapproved/source.ts"),
+            (Method::GET, "/safe/.%2E/@fs/unapproved/source.ts"),
+            (Method::GET, "/safe/%2E./@fs/unapproved/source.ts"),
+            (Method::GET, "/safe/./source.ts"),
+            (Method::GET, "/safe/%2E/source.ts"),
+            (Method::GET, "/safe/../api/missing"),
+            (Method::GET, "/safe/../@fs/approved/env.mjs"),
         ] {
             let request = Request::builder()
                 .method(method)
@@ -282,7 +292,12 @@ mod tests {
                 StatusCode::NOT_FOUND
             );
         }
-        for path in ["/api.ts", "/@fs/approved/env.mjs", "/@fs//approved/env.mjs"] {
+        for path in [
+            "/api.ts",
+            "/@fs/approved/env.mjs",
+            "/@fs//approved/env.mjs",
+            "/safe/file%2ets",
+        ] {
             let request = Request::builder().uri(path).body(Body::empty())?;
             assert_eq!(assets.response(request).await.status(), StatusCode::OK);
         }

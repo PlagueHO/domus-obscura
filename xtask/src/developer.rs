@@ -78,87 +78,33 @@ fn private_check_binary(native: &Path, root: &Path) -> Result<PathBuf, Box<dyn E
     std::fs::create_dir(&directory)?;
     super::private_fixture::directory(&directory)?;
     let executable = directory.join(native.file_name().ok_or("native executable name missing")?);
-    let mut executable_size = 0;
-    copy_private_file(
-        native,
-        &executable,
-        512 * 1024 * 1024,
-        512 * 1024 * 1024,
-        &mut executable_size,
-    )?;
+    let metadata = std::fs::symlink_metadata(native)?;
+    let limit = 512 * 1024 * 1024;
+    if !metadata.file_type().is_file() || metadata.len() > limit {
+        return Err("native executable is not regular or exceeds 512 MiB".into());
+    }
+    let input = std::fs::File::open(native)?;
+    let mut output = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&executable)?;
+    if std::io::copy(&mut input.take(limit + 1), &mut output)? > limit {
+        return Err("native executable exceeds 512 MiB".into());
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700))?;
     }
 
-    let source = Path::new("frontend").join("dist-app");
-    if !std::fs::symlink_metadata(&source)?.file_type().is_dir() {
-        return Err("built browser assets must be a regular directory".into());
-    }
     let browser = directory.join("browser");
     std::fs::create_dir(&browser)?;
     super::private_fixture::directory(&browser)?;
-    let assets = source.join("assets");
-    if !std::fs::symlink_metadata(&assets)?.file_type().is_dir() {
-        return Err("built browser assets must contain a regular assets directory".into());
-    }
-    let target_assets = browser.join("assets");
-    std::fs::create_dir(&target_assets)?;
-    super::private_fixture::directory(&target_assets)?;
-
-    let mut total = 0;
-    copy_private_file(
-        &source.join("index.html"),
-        &browser.join("index.html"),
-        65_536,
-        16 * 1024 * 1024,
-        &mut total,
-    )?;
-    for (count, entry) in std::fs::read_dir(assets)?.enumerate() {
-        let entry = entry?;
-        if !entry.file_type()?.is_file() || count >= 127 {
-            return Err("browser assets must contain at most 127 regular files".into());
-        }
-        copy_private_file(
-            &entry.path(),
-            &target_assets.join(entry.file_name()),
-            8 * 1024 * 1024,
-            16 * 1024 * 1024,
-            &mut total,
-        )?;
-    }
+    let browser = browser
+        .to_str()
+        .ok_or("browser fixture path is not UTF-8")?;
+    super::pnpm(&["--dir", "frontend", "run", "build:app", "--outDir", browser])?;
     Ok(executable)
-}
-
-fn copy_private_file(
-    source: &Path,
-    target: &Path,
-    maximum: u64,
-    total_maximum: u64,
-    total: &mut u64,
-) -> Result<(), Box<dyn Error>> {
-    let metadata = std::fs::symlink_metadata(source)?;
-    let remaining = total_maximum
-        .checked_sub(*total)
-        .ok_or("generated files exceed their total size limit")?;
-    let limit = maximum.min(remaining);
-    if !metadata.file_type().is_file() || metadata.len() > limit {
-        return Err("generated file is not regular or exceeds its size limit".into());
-    }
-    let mut input = std::fs::File::open(source)?;
-    let mut output = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(target)?;
-    let copied = std::io::copy(&mut Read::by_ref(&mut input).take(limit + 1), &mut output)?;
-    if copied > limit {
-        return Err("generated file exceeds its size limit".into());
-    }
-    *total = (*total)
-        .checked_add(copied)
-        .ok_or("generated browser assets size overflow")?;
-    Ok(())
 }
 
 fn execute(command: &mut Command) -> TaskResult {
@@ -207,13 +153,7 @@ fn forward_aspire_output(reader: impl Read, stderr: bool) -> std::io::Result<Opt
             break;
         }
         if count == 65_536 && !line.ends_with(b"\n") {
-            let mut discarded = [0; 4096];
-            loop {
-                let count = reader.read(&mut discarded)?;
-                if count == 0 || discarded[..count].contains(&b'\n') {
-                    break;
-                }
-            }
+            reader.skip_until(b'\n')?;
             continue;
         }
         let line = String::from_utf8_lossy(&line);
@@ -815,6 +755,21 @@ mod tests {
             forward_aspire_output(output.as_slice(), false)?,
             Some(PathBuf::from("C:\\Users\\runner\\.aspire\\logs\\cli.log"))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn aspire_output_keeps_log_path_after_oversized_line() -> TaskResult {
+        for remainder in [10, 8_192] {
+            let mut output = b"See logs at ignored.log".to_vec();
+            output.resize(65_536, b'x');
+            output.resize(65_536 + remainder, b'x');
+            output.extend_from_slice(b"\nSee logs at actual.log\n");
+            assert_eq!(
+                forward_aspire_output(output.as_slice(), false)?,
+                Some(PathBuf::from("actual.log"))
+            );
+        }
         Ok(())
     }
 
