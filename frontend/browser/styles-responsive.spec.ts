@@ -103,6 +103,65 @@ test("desktop tray uses the compact heading and keeps its rail layout", async ({
   await expect(page.locator(".step-rail li").first()).toHaveCSS("padding-left", "10px");
 });
 
+test("short mobile sidebar scrolls to the account control without shrinking targets", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "narrow", "Narrow sidebar checks");
+  await page.setViewportSize({ width: 375, height: 480 });
+  await page.setContent(`
+    <style>${css}</style>
+    <div class="app-shell">
+      <header class="orbit"></header>
+      <nav class="sidebar" aria-label="Music navigation">
+        ${["Media", "Recovery", "Library scans", "Artist photos"]
+          .map(
+            (label) =>
+              `<a class="side-link" href="#${label.toLowerCase().replaceAll(" ", "-")}" aria-label="${label}"></a>`,
+          )
+          .join("")}
+        <div class="sidebar-utilities">
+          ${["Diagnostics", "Component library", "System settings"]
+            .map(
+              (label) =>
+                `<a class="side-link" href="#${label.toLowerCase().replaceAll(" ", "-")}" aria-label="${label}"></a>`,
+            )
+            .join("")}
+          <button class="side-link" aria-label="Account"></button>
+        </div>
+      </nav>
+      <main></main>
+    </div>
+  `);
+  await page.keyboard.press("Tab");
+  for (let index = 1; index < 8; index++) await page.keyboard.press("Tab");
+
+  const sidebar = await page.locator(".sidebar").evaluate((element) => {
+    const account = element.querySelector('[aria-label="Account"]')!;
+    const sidebarBounds = element.getBoundingClientRect();
+    const accountBounds = account.getBoundingClientRect();
+    return {
+      accountFocused: document.activeElement === account,
+      accountVisible:
+        accountBounds.top >= sidebarBounds.top && accountBounds.bottom <= sidebarBounds.bottom,
+      accountHeight: accountBounds.height,
+      controlHeights: Array.from(
+        element.querySelectorAll(".side-link"),
+        (control) => control.getBoundingClientRect().height,
+      ),
+      clientHeight: element.clientHeight,
+      scrollHeight: element.scrollHeight,
+      scrollTop: element.scrollTop,
+    };
+  });
+  expect(sidebar.accountFocused).toBe(true);
+  expect(sidebar.accountVisible).toBe(true);
+  expect(sidebar.accountHeight).toBeGreaterThanOrEqual(55);
+  expect(sidebar.controlHeights).toHaveLength(8);
+  expect(sidebar.controlHeights.every((height) => height >= 55)).toBe(true);
+  expect(sidebar.scrollHeight).toBeGreaterThan(sidebar.clientHeight);
+  expect(sidebar.scrollTop).toBeGreaterThan(0);
+});
+
 test("the connected selection tray keeps its collapsed page clearance at 390px", async ({
   page,
 }, testInfo) => {
