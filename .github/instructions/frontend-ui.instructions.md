@@ -6,7 +6,7 @@ applyTo: "frontend/app/**/*.{tsx,css}"
 
 Read `docs/ui-guide.md` before changing any screen.
 
-- Compose from `components/ui.tsx`. Add a block there, plus a Component library example, before reusing new markup.
+- Reuse components from `components/ui.tsx` first. If new markup must be reused, add a block there and a Component library example.
 - Keep the owned shadcn/ui-style primitives. Do not treat neutral scaffold components as an approved final theme.
 - Use the type and spacing variables in `styles.css`. Do not add raw hex, per-component font sizes or ad-hoc gaps.
 - Fix the source rule. Never append an override block.
