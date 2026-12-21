@@ -1,5 +1,18 @@
 # Domus Obscura - Agent instructions
 
+## Core principles
+
+Domus is a personal home-media application for a small home environment, not an enterprise system. Design for people with little or no technical experience.
+
+- Put simplicity first in interfaces, code, architecture, infrastructure, CI/CD, and operations. Build only what current requirements need; defer speculative features, abstractions, and scale.
+- Choose the simplest solution that meets the required security, privacy, data integrity, and accessibility boundaries. Discuss trade-offs instead of adding enterprise complexity by default. Do not silently weaken existing safeguards.
+- Reuse existing code, components, styles, and patterns for equivalent needs before creating new ones. Avoid duplicate logic and one-off styles without a clear need.
+- Keep naming, style, and behavior consistent. Prefer small, clear code. If a design needs a long explanation, simplify it first; retain necessary instructions and warnings.
+- Use familiar words and controls in user-facing workflows. Keep necessary backend complexity inside the application instead of exposing it to users.
+- Add instructions only for necessary project-specific rules or deviations. Do not repeat guidance without a clear need.
+
+Apply the frontend-specific rules in `docs/ui-guide.md` and `.github/instructions/frontend-ui.instructions.md`.
+
 ## Commands
 
 Use the pins in rust-toolchain.toml, .node-version and package.json.

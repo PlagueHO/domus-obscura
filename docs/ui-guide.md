@@ -24,7 +24,7 @@ Rules for every screen in `frontend/app`. Adapted from the M365 app-ui-starter p
 
 ## Vocabulary
 
-`Button`, `Card`, `HeaderCard`, `Alert`, `Empty`, `EmptyState`, `LoadingState`, `Badge`, `StatusBadge`, `SettingsRow`, `StatTile`, `Check`, `Pager`, `Cover`, `FolderPicker`. Add a block to `ui.tsx` and the Component library page before using it twice.
+`Button`, `Card`, `HeaderCard`, `Alert`, `Empty`, `EmptyState`, `LoadingState`, `Badge`, `StatusBadge`, `SettingsRow`, `StatTile`, `Check`, `Pager`, `Cover`, `FolderPicker`. Reuse these primitives first. Add a primitive and a Component library example only when they solve a repeated need that existing primitives do not meet.
 
 - Page: heading, description, then cards.
 - HeaderCard: title, optional actions, optional body. Header-only when no children.
@@ -49,7 +49,7 @@ Rules for every screen in `frontend/app`. Adapted from the M365 app-ui-starter p
 
 - Empty: reason plus next step. Error: plain words, what to do. Loading: shape of the final content.
 - Sentence case. Verb on buttons. No jargon, no raw error text. ASD-STE100 style.
-- A long explanation or expander means the design is wrong. Simplify the choice.
+- Treat a long explanation or expander as a signal to simplify the choice. Keep information users need for safety, recovery, or informed action.
 
 ## Anti-patterns
 
