@@ -237,6 +237,7 @@ fn fresh_cli_setup_preserves_existing_configuration_and_orphaned_storage()
     assert_eq!(std::fs::read(&database)?, state);
     let orphaned = fixture.path().join("orphaned");
     std::fs::create_dir(&orphaned)?;
+    private::directory(&orphaned)?;
     std::fs::write(orphaned.join("state.db"), b"retained evidence")?;
     assert!(
         !run(&[
@@ -359,6 +360,7 @@ fn developer_init_uses_the_selected_root_without_creating_a_library()
     std::fs::copy(env!("CARGO_BIN_EXE_domus"), &executable)?;
     let root = fixture.path().join("developer");
     std::fs::create_dir(&root)?;
+    private::directory(&root)?;
     let output = Command::new(&executable)
         .args(["developer-init", "--confirm-fresh"])
         .arg(&root)
@@ -375,6 +377,7 @@ fn developer_init_uses_the_selected_root_without_creating_a_library()
 
     let occupied = fixture.path().join("occupied");
     std::fs::create_dir(&occupied)?;
+    private::directory(&occupied)?;
     std::fs::write(occupied.join("retained"), b"keep")?;
     let output = Command::new(&executable)
         .args(["developer-init", "--confirm-fresh"])
@@ -401,6 +404,7 @@ fn serve_selects_environment_root_and_explicit_root_takes_precedence()
     std::fs::copy(env!("CARGO_BIN_EXE_domus"), &executable)?;
     let selected = fixture.path().join("selected");
     std::fs::create_dir(&selected)?;
+    private::directory(&selected)?;
     std::fs::write(selected.join("retained"), b"keep")?;
     let unused = fixture.path().join("unused");
 
@@ -479,6 +483,7 @@ fn serve_require_config_never_initializes_selected_root() -> Result<(), Box<dyn 
     assert!(!root.exists());
 
     std::fs::create_dir(&root)?;
+    private::directory(&root)?;
     let config = root.join("config.json");
     std::fs::write(&config, b"invalid secure configuration")?;
     let output = Command::new(env!("CARGO_BIN_EXE_domus"))
