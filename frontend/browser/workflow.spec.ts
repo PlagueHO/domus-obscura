@@ -8,9 +8,86 @@ import type { PublicationDestination } from "../src/generated/PublicationDestina
 import type { QuestionDetails } from "../src/generated/QuestionDetails";
 import type { ApproveArtwork } from "../src/generated/ApproveArtwork";
 import type { AudioProfile } from "../src/generated/AudioProfile";
+import { generatedPhoto } from "../local-test/src/ArtistPhotoTest";
 
 const origin = "http://127.0.0.1:4174";
 const guards = { Origin: origin, "x-domus-csrf": "1" };
+
+test("artist photo management does not depend on music search", async ({ page }) => {
+  await page.route("**/api/discovery/**", (route) =>
+    route.fulfill({ status: 503, json: { error: "Generated search outage" } }),
+  );
+  await page.route("**/api/system/artist-photos?*", (route) => route.fulfill({ json: [] }));
+  await page.goto("/");
+  await page.getByRole("link", { name: "Artist photos", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Artist photos", exact: true })).toBeVisible();
+  await expect(page.getByText("No artist photos are linked.")).toBeVisible();
+  await expect(page.getByLabel("MusicBrainz artist ID")).toBeVisible();
+});
+
+test("artist photo refreshes after a successful link save or removal", async ({ page }) => {
+  const artistId = "10000000-0000-4000-8000-000000000001";
+  const photo = {
+    ...generatedPhoto.photo,
+    artist: { ...generatedPhoto.photo.artist, id: artistId },
+  };
+  let binding: typeof generatedPhoto.binding | null = null;
+  let rejectRemoval = true;
+  let photoReads = 0;
+  await page.route("**/api/system/configuration", async (route) => {
+    const response = await route.fetch();
+    const configuration: BackendConfigurationState = await response.json();
+    configuration.active.services.artist_images = ["wikimedia-commons"];
+    await route.fulfill({ json: configuration });
+  });
+  await page.route(/\/api\/artist-photos(?:\?.*)?$/, (route) => {
+    photoReads++;
+    return route.fulfill({ json: { status: binding ? "missing" : "unbound" } });
+  });
+  await page.route("**/api/system/artist-photos**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/check"))
+      return route.fulfill({
+        json: {
+          photo,
+          confirmation: "generated-confirmation",
+          expected_version: null,
+          preview_url: generatedPhoto.image_url,
+        },
+      });
+    if (path.endsWith("/save")) {
+      binding = { ...generatedPhoto.binding, photo };
+      return route.fulfill({ json: binding });
+    }
+    if (path.endsWith("/remove")) {
+      if (rejectRemoval)
+        return route.fulfill({ status: 409, json: { error: "Generated removal failure" } });
+      binding = null;
+      return route.fulfill({ json: null });
+    }
+    return route.fulfill({ json: binding ? [binding] : [] });
+  });
+  await page.goto(`/#/artist/${artistId}`);
+  await expect(page.getByText("No photo is linked to this artist.")).toBeVisible();
+  await page.getByRole("button", { name: "Manage artist photo" }).click();
+  await page.getByLabel("Commons File title").fill(photo.source.file);
+  await page.getByRole("button", { name: "Check photo" }).click();
+  const permission = page.getByRole("checkbox", { name: /^This photo shows the exact artist/ });
+  await expect(permission).toBeEnabled();
+  await permission.check();
+  await page.getByRole("button", { name: "Save artist photo link" }).click();
+  await expect(page.getByText("The linked photo is missing from Commons.")).toBeVisible();
+  await expect(page.getByText("Artist photo link saved.", { exact: false })).toBeVisible();
+
+  const beforeFailure = photoReads;
+  await page.getByRole("button", { name: "Remove link" }).click();
+  await expect(page.getByText("Generated removal failure")).toBeVisible();
+  expect(photoReads).toBe(beforeFailure);
+  rejectRemoval = false;
+  await page.getByRole("button", { name: "Remove link" }).click();
+  await expect(page.getByText("No photo is linked to this artist.")).toBeVisible();
+  await expect(page.getByText("Artist photo link removed.", { exact: false })).toBeVisible();
+});
 
 for (const backup of [false, true]) {
   test(`legacy ${backup ? "backup" : "primary"} approval requires its exact separate coordinated restart`, async ({
@@ -617,9 +694,18 @@ test("host configuration is read-only and old write routes preserve startup stat
   const initial: BackendConfigurationState = await (
     await page.request.get("/api/system/configuration")
   ).json();
+  await expect(page.getByRole("heading", { name: "General", exact: true })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: /^Listen address/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Save changes", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Reload/ })).toHaveCount(0);
+  await page.goto("/#/diagnostics");
+  await expect(page.getByRole("heading", { name: "Diagnostics", exact: true })).toBeVisible();
   await expect(
-    page.getByText("Other host settings are managed by the operator.", { exact: false }),
+    page.getByText(
+      "Inspect saved host settings and the API startup snapshot. This page cannot change them.",
+    ),
   ).toBeVisible();
+  await expect(page.getByText(initial.active_revision, { exact: true }).first()).toBeVisible();
   await expect(page.getByRole("textbox", { name: /^Listen address/ })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Save changes", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Reload/ })).toHaveCount(0);
@@ -820,7 +906,7 @@ test("tag rules freeze exact album review and keep approval separate from local 
     await page
       .getByRole("combobox", { name: "Settings section", exact: true })
       .selectOption("music_output");
-  else await page.getByRole("button", { name: "Output policy", exact: true }).click();
+  else await page.getByRole("button", { name: "Music files", exact: true }).click();
   await page
     .getByRole("combobox", { name: "Copyright action", exact: true })
     .selectOption("retain");
@@ -828,7 +914,7 @@ test("tag rules freeze exact album review and keep approval separate from local 
   await page.getByRole("combobox", { name: "Composer action", exact: true }).selectOption("update");
   await page.getByRole("textbox", { name: /^Composer value/ }).fill("  Exact composer  ");
   await page.getByRole("button", { name: "Save output settings" }).click();
-  await expect(page.getByText("Output policy saved.", { exact: false })).toBeVisible();
+  await expect(page.getByText("Music file settings saved.", { exact: false })).toBeVisible();
   await selectAlbums(page);
   await expect(
     page.getByText('Composer: update to "  Exact composer  "', { exact: false }),
@@ -935,7 +1021,8 @@ test("settings panes scroll independently and keep navigation in view", async ({
   expect(footerBefore!.y).toBe(contentBefore!.y + contentBefore!.height);
   const layout = await dialog.locator(".configuration-layout").boundingBox();
   expect(footerBefore!.y + footerBefore!.height).toBe(layout!.y + layout!.height - 1);
-  const header = content.getByRole("heading", { name: "Output policy", exact: true }).locator("..");
+  const header = content.getByRole("heading", { name: "Music files", exact: true }).locator("..");
+  expect((await header.boundingBox())!.y).toBeCloseTo(contentBefore!.y);
   const gradient = await header.evaluate((element) => getComputedStyle(element).backgroundImage);
   expect(gradient).toMatch(/^linear-gradient\(/);
   await expect(band).toHaveCSS("background-image", gradient);
@@ -973,6 +1060,41 @@ test("settings panes scroll independently and keep navigation in view", async ({
   expect(await close.boundingBox()).toEqual(chromeBefore);
 });
 
+test("music settings use the library folder card header layout", async ({ page }) => {
+  const narrow = test.info().project.name === "narrow";
+  await page.setViewportSize({ width: narrow ? 375 : 1280, height: 900 });
+  await page.goto("/#/settings?section=music_roots");
+  const dialog = page.getByRole("dialog", { name: "System Settings", exact: true });
+  const libraryHeader = dialog
+    .getByRole("heading", { name: "Primary library", exact: true })
+    .locator("..");
+  await expect(libraryHeader).toBeVisible();
+  const headerStyle = (element: Element) => {
+    const style = getComputedStyle(element);
+    return {
+      padding: style.padding,
+      background: style.backgroundColor,
+      border: style.borderBottom,
+      fontSize: getComputedStyle(element.querySelector("h3")!).fontSize,
+    };
+  };
+  const expected = await libraryHeader.evaluate(headerStyle);
+  if (narrow)
+    await dialog.getByRole("combobox", { name: "Settings section" }).selectOption("music_output");
+  else await dialog.getByRole("button", { name: "Music files", exact: true }).click();
+  for (const title of [
+    "Audio profiles",
+    "Preferred profile and artwork",
+    "File names",
+    "Tag policy",
+  ]) {
+    const header = dialog.getByRole("heading", { name: title, exact: true }).locator("..");
+    await expect(header).toBeVisible();
+    expect(await header.evaluate(headerStyle)).toEqual(expected);
+  }
+  expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+});
+
 test("settings policy is version-bound and read-only; keyboard and reduced motion remain usable", async ({
   page,
 }) => {
@@ -993,8 +1115,8 @@ test("settings policy is version-bound and read-only; keyboard and reduced motio
     await page
       .getByRole("combobox", { name: "Settings section", exact: true })
       .selectOption("music_output");
-  else await page.getByRole("button", { name: "Output policy", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Output policy", exact: true })).toBeVisible();
+  else await page.getByRole("button", { name: "Music files", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Audio profiles", exact: true })).toBeVisible();
   const profiles = page.getByRole("group", { name: "Accepted audio profiles" });
   const rows = profiles.getByRole("switch");
   await expect(rows.first()).toBeVisible();
@@ -1090,7 +1212,7 @@ test("settings policy is version-bound and read-only; keyboard and reduced motio
     await page
       .getByRole("combobox", { name: "Settings section", exact: true })
       .selectOption("music_output");
-  else await page.getByRole("button", { name: "Output policy", exact: true }).click();
+  else await page.getByRole("button", { name: "Music files", exact: true }).click();
   await expect(page.getByText("This form is read-only.", { exact: false })).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Genre action", exact: true })).toHaveCount(0);
   await expect(

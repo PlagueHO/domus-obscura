@@ -3,10 +3,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { BackendConfigurationState } from "../src/generated/BackendConfigurationState";
 import {
   BackendConfiguration,
+  DiagnosticsPage,
   sharingWorkerEvidence,
   ManagedCertificateStatus,
 } from "./BackendConfiguration";
 import { useResource } from "./hooks";
+import { ArtistPhotoManager } from "./Catalog";
 
 vi.mock("./hooks", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./hooks")>()),
@@ -58,12 +60,14 @@ beforeEach(() => {
 });
 
 describe("operator-owned host configuration", () => {
-  it("shows host settings without save or reload controls under either policy", () => {
+  it("keeps host diagnostics out of settings under either policy", () => {
     for (const readOnly of [false, true]) {
       const value = { ...configuration, system_settings_read_only: readOnly };
       const markup = render({ ...state, active: value, saved: value });
-      expect(markup).toContain("generated-browser");
-      expect(markup).toContain("Other host settings are managed by the operator");
+      expect(markup).not.toContain("generated-browser");
+      expect(markup).not.toContain("Active revision");
+      expect(markup).not.toContain("Host settings are managed outside the app");
+      expect(markup).not.toContain("Library folder changes can restart");
       expect(markup).toContain("Configuration sections");
       expect(markup).toContain('aria-label="Refresh settings"');
       expect(markup).toContain('class="design-card-header"');
@@ -72,21 +76,71 @@ describe("operator-owned host configuration", () => {
       expect(markup).not.toContain(">Reload</button>");
     }
   });
-  it("keeps saved and active revisions distinct and requires a coordinated restart", () => {
-    const markup = render({
+  it("keeps host summaries and revisions out of every settings section", () => {
+    for (const section of [
+      "general",
+      "identity",
+      "tls",
+      "storage",
+      "music_search",
+      "music_artwork",
+      "music_artist_photos",
+      "music_acquisition",
+      "music_sharing",
+    ]) {
+      vi.stubGlobal("location", { hash: `#/settings?section=${section}` });
+      const markup = render(state);
+      expect(markup).not.toContain('href="#/diagnostics"');
+      expect(markup).not.toContain("Saved revision");
+      expect(markup).not.toContain(state.active_revision);
+      expect(markup).not.toContain("Queue capacity");
+      expect(markup).not.toContain("generated-database");
+    }
+  });
+  it.each([
+    ["general", "General settings define the server address and browser access."],
+    ["identity", "Identity settings define Microsoft Entra sign-in and administrator access."],
+    ["tls", "TLS settings define how the server secures HTTPS connections."],
+    ["storage", "Storage and cache settings define where application data is kept."],
+    ["music_search", "Music search services find artists, albums and tracks."],
+    ["music_artwork", "Album artwork services provide artwork for exact album releases."],
+    ["music_artist_photos", "Artist photo services provide photos of artists."],
+    ["music_acquisition", "Manage the Soulseek account used for music acquisition."],
+    [
+      "music_sharing",
+      "Sharing settings define which library folders can be shared through Soulseek.",
+    ],
+  ])("describes the %s settings section", (section, description) => {
+    vi.stubGlobal("location", { hash: `#/settings?section=${section}` });
+    expect(render(state)).toContain(`<p class="muted">${description}</p>`);
+  });
+  it("does not show retained diagnostics after a failed refresh", () => {
+    render(state, new Error("Refresh failed"));
+    const markup = renderToStaticMarkup(<DiagnosticsPage />);
+    expect(markup).toContain("Refresh failed");
+    expect(markup).not.toContain("generated-browser");
+    expect(markup).not.toContain(state.active_revision);
+  });
+  it("keeps saved and active revisions distinct on the separate diagnostics page", () => {
+    const changed = {
       ...state,
       saved: { ...configuration, origin: "https://localhost:9443" },
       saved_revision: "b".repeat(64),
       restart_required: true,
       saved_requires_validation: true,
-      changed_sections: ["general"],
-    });
+      changed_sections: ["general" as const],
+    };
+    const markup = render(changed);
     expect(markup).toContain("Saved host settings are not active");
     expect(markup).toContain("coordinated restart is required");
-    expect(markup).toContain("https://localhost:9443");
-    expect(markup).toContain("https://localhost:8443");
-    expect(markup).toContain("before all components restart");
-    expect(markup).not.toContain("Reload needed");
+    expect(markup).not.toContain("https://localhost:9443");
+    expect(markup).not.toContain("https://localhost:8443");
+    const diagnostics = renderToStaticMarkup(<DiagnosticsPage />);
+    expect(diagnostics).toContain("https://localhost:9443");
+    expect(diagnostics).toContain("https://localhost:8443");
+    expect(diagnostics).toContain(changed.saved_revision);
+    expect(diagnostics).toContain(changed.active_revision);
+    expect(diagnostics).toContain("does not confirm the separate worker configuration");
   });
   it("labels retained values after refresh failure or while refreshing", () => {
     expect(render(state, new Error("Refresh failed"))).toContain("last loaded values are shown");
@@ -113,7 +167,131 @@ describe("operator-owned host configuration", () => {
     expect(markup).toContain("Save output policy");
     expect(markup).toContain("Register library root");
   });
-  it("shows production acquisition details without credential paths or editing controls", () => {
+  it("only enables artist photo management with fresh, writable configuration", () => {
+    const enabled: BackendConfigurationState["active"] = {
+      ...configuration,
+      services: { ...configuration.services, artist_images: ["wikimedia-commons"] },
+    };
+    vi.mocked(useResource).mockReturnValue({
+      data: { ...state, active: enabled },
+      error: undefined,
+      loading: false,
+      refresh: vi.fn(),
+    });
+    const writable = renderToStaticMarkup(<ArtistPhotoManager artistId="artist-id" />);
+    expect(writable).toContain('value="artist-id"');
+    expect(writable).not.toContain('<fieldset disabled="">');
+
+    vi.mocked(useResource).mockReturnValue({
+      data: { ...state, active: enabled, saved: { ...enabled, system_settings_read_only: true } },
+      error: undefined,
+      loading: false,
+      refresh: vi.fn(),
+    });
+    expect(renderToStaticMarkup(<ArtistPhotoManager artistId="artist-id" />)).toContain(
+      '<fieldset disabled="">',
+    );
+
+    vi.mocked(useResource).mockReturnValue({
+      data: { ...state, active: enabled },
+      error: new Error("Configuration unavailable"),
+      loading: false,
+      refresh: vi.fn(),
+    });
+    const failed = renderToStaticMarkup(<ArtistPhotoManager artistId="artist-id" />);
+    expect(failed).toContain("Configuration unavailable");
+    expect(failed).toContain("Retry photo settings");
+    expect(failed).not.toContain("Check and save a photo");
+  });
+  it("uses the same music section names and order in navigation and the picker", () => {
+    vi.mocked(useResource).mockReturnValue({
+      data: state,
+      error: undefined,
+      loading: false,
+      refresh: vi.fn(),
+    });
+    const markup = renderToStaticMarkup(<BackendConfiguration output={<div />} roots={<div />} />);
+    const expected = [
+      "Libraries",
+      "Soulseek",
+      "Music files",
+      "Music search",
+      "Album artwork",
+      "Artist photos",
+      "Sharing",
+    ];
+    const picker = markup.match(/<optgroup label="Media · Music">(.*?)<\/optgroup>/)?.[1] ?? "";
+    const nav = markup.match(/<nav class="configuration-navigation".*?<\/nav>/)?.[0] ?? "";
+    expect(
+      [...picker.matchAll(/<option[^>]*>([^<]+)<\/option>/g)].map((match) => match[1]),
+    ).toEqual(expected);
+    expect(
+      [
+        ...nav.matchAll(
+          /<span>(Libraries|Soulseek|Music files|Music search|Album artwork|Artist photos|Sharing)<\/span>/g,
+        ),
+      ].map((match) => match[1]),
+    ).toEqual(expected);
+  });
+  it.each([
+    ["music_search", "Music search"],
+    ["music_artwork", "Album artwork"],
+    ["music_artist_photos", "Artist photos"],
+  ])("shows %s as a placeholder without photo controls", (section, title) => {
+    vi.stubGlobal("location", { hash: `#/settings?section=${section}` });
+    const markup = render(state);
+    expect(markup).toContain(`<h2>${title}</h2>`);
+    expect(markup).toContain("Settings are not available yet.");
+    expect(markup).not.toContain("Artist photo links");
+  });
+  it.each([
+    ["music_musicbrainz", "Music search"],
+    ["music_cover_art_archive", "Album artwork"],
+    ["music_wikimedia", "Artist photos"],
+    ["music_providers", "Artist photos"],
+  ])("opens the purpose-based section for the previous %s link", (section, title) => {
+    vi.stubGlobal("location", { hash: `#/settings?section=${section}` });
+    expect(render(state)).toContain(`<h2>${title}</h2>`);
+  });
+  it("keeps sharing values out of settings and shows production worker diagnostics", () => {
+    vi.stubGlobal("location", { hash: "#/settings?section=music_sharing" });
+    const markup = render(state);
+    expect(markup).not.toContain('href="#/diagnostics"');
+    expect(markup).not.toContain("Worker sharing status");
+    expect(markup).not.toContain("API configuration snapshot");
+    expect(markup).not.toContain("Shared folders");
+    expect(renderToStaticMarkup(<DiagnosticsPage />)).toContain("Worker sharing status");
+
+    vi.stubGlobal("location", {
+      hash: "#/settings?section=music_sharing",
+    });
+    const production = {
+      ...state,
+      active: { ...configuration, environment: "production" as const },
+      saved: { ...configuration, environment: "production" as const },
+    };
+    expect(render(production)).not.toContain("Shared folders");
+    vi.mocked(useResource)
+      .mockReturnValueOnce({ data: production, error: undefined, loading: false, refresh: vi.fn() })
+      .mockReturnValueOnce({
+        data: {
+          worker: {
+            online: true,
+            stopping: false,
+            active_revision: production.saved_revision,
+          },
+        },
+        error: undefined,
+        loading: false,
+        refresh: vi.fn(),
+      });
+    const diagnostics = renderToStaticMarkup(<DiagnosticsPage />);
+    expect(diagnostics).toContain("Shared folders");
+    expect(diagnostics).toContain(
+      "The worker heartbeat confirms this saved configuration revision",
+    );
+  });
+  it("moves acquisition details to diagnostics and keeps the account form", () => {
     vi.stubGlobal("location", { hash: "#/settings?section=music_acquisition" });
     const value = {
       ...configuration,
@@ -129,13 +307,18 @@ describe("operator-owned host configuration", () => {
       },
     };
     const markup = render({ ...state, active: value, saved: value });
-    const [acquisition, account] = markup.split("</section>", 2);
-    expect(acquisition).toContain("generated-staging");
-    expect(acquisition).toContain("Queue capacity");
-    expect(acquisition).toContain("value hidden");
-    expect(acquisition).not.toContain("<form");
-    expect(account).toContain("<h2>Soulseek account</h2>");
-    expect(account).toMatch(/<input[^>]*type="password"[^>]*disabled/);
+    const headerStart = markup.indexOf("<h2>Soulseek</h2>");
+    const accountStart = markup.indexOf("<h3>Soulseek account</h3>");
+    expect(headerStart).toBeGreaterThan(-1);
+    expect(accountStart).toBeGreaterThan(headerStart);
+    expect(markup).not.toContain("generated-staging");
+    expect(markup).not.toContain("Queue capacity");
+    expect(markup).toMatch(/<input[^>]*type="password"[^>]*disabled/);
+    const diagnostics = renderToStaticMarkup(<DiagnosticsPage />);
+    expect(diagnostics).toContain("generated-staging");
+    expect(diagnostics).toContain("Queue capacity");
+    expect(diagnostics).toContain("value hidden");
+    expect(diagnostics).not.toContain("<form");
   });
 });
 

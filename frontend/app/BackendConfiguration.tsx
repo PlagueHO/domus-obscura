@@ -6,13 +6,37 @@ import type { WorkerStatus } from "../src/generated/WorkerStatus";
 import type { LocalStatus } from "../src/generated/LocalStatus";
 import { request } from "./api";
 import { useResource } from "./hooks";
-import { Alert, Button, HeaderIconAction, HeaderCard, SettingsSaveTarget } from "./components/ui";
+import {
+  Alert,
+  Button,
+  HeaderIconAction,
+  HeaderCard,
+  SettingsSaveTarget,
+  Subcard,
+} from "./components/ui";
 import { Icon } from "./components/Media";
-import { ArtistPhotoBindings } from "./ArtistPhotoBindings";
 import { SoulseekAccount } from "./SoulseekAccount";
 import { configurationSections } from "./backend-configuration-state";
 
-type Section = ConfigurationSection | "music_output" | "music_roots";
+const providerSections = [
+  {
+    id: "music_search",
+    title: "Music search",
+    description: "Music search services find artists, albums and tracks.",
+  },
+  {
+    id: "music_artwork",
+    title: "Album artwork",
+    description: "Album artwork services provide artwork for exact album releases.",
+  },
+  {
+    id: "music_artist_photos",
+    title: "Artist photos",
+    description: "Artist photo services provide photos of artists.",
+  },
+] as const;
+type Section =
+  ConfigurationSection | "music_output" | "music_roots" | (typeof providerSections)[number]["id"];
 const configured = (value: boolean) => (value ? "Configured · value hidden" : "Not configured");
 const RefreshContext = createContext<{ busy: boolean; refresh: () => void } | undefined>(undefined);
 
@@ -60,9 +84,15 @@ export function BackendConfiguration({
         ? null
         : new URLSearchParams(location.hash.split("?")[1]).get("section");
     if (requested === "music_soulseek") return "music_acquisition";
+    if (requested === "music_musicbrainz") return "music_search";
+    if (requested === "music_cover_art_archive") return "music_artwork";
+    if (requested === "music_wikimedia" || requested === "music_providers")
+      return "music_artist_photos";
     return requested === "music_roots" || requested === "music_output"
       ? requested
-      : (configurationSections.find(({ id }) => id === requested)?.id ?? "general");
+      : (providerSections.find(({ id }) => id === requested)?.id ??
+          configurationSections.find(({ id }) => id === requested)?.id ??
+          "general");
   });
   const content = useRef<HTMLDivElement>(null);
   const [saveTarget, setSaveTarget] = useState<HTMLDivElement | null>(null);
@@ -74,10 +104,29 @@ export function BackendConfiguration({
   const fresh = !resource.error && !resource.loading;
   const policyReadOnly =
     !state || state.active.system_settings_read_only || state.saved.system_settings_read_only;
-  const currentSection = configurationSections.find(({ id }) => id === section);
-  const backendSection = currentSection?.id;
+  const currentSection = [...configurationSections, ...providerSections].find(
+    ({ id }) => id === section,
+  );
+  const musicOrder: readonly Section[] = [
+    "music_roots",
+    "music_acquisition",
+    "music_output",
+    "music_search",
+    "music_artwork",
+    "music_artist_photos",
+    "music_sharing",
+  ];
+  const musicNavigation: { id: Section; title: string }[] = [
+    ...configurationSections.filter(
+      ({ group, id }) => group === "Media · Music" && id !== "music_providers",
+    ),
+    ...providerSections,
+    ...(roots ? [{ id: "music_roots" as const, title: "Libraries" }] : []),
+    ...(output ? [{ id: "music_output" as const, title: "Music files" }] : []),
+  ];
+  musicNavigation.sort((a, b) => musicOrder.indexOf(a.id) - musicOrder.indexOf(b.id));
   const select = (value: string) => {
-    const target = configurationSections.find(({ id }) => id === value);
+    const target = [...configurationSections, ...providerSections].find(({ id }) => id === value);
     if (target) setSection(target.id);
     else if (value === "music_output" || value === "music_roots") setSection(value);
   };
@@ -110,19 +159,14 @@ export function BackendConfiguration({
           <select value={section} onChange={(event) => select(event.target.value)}>
             {["Core application", "Media · Music"].map((group) => (
               <optgroup key={group} label={group}>
-                {configurationSections
-                  .filter((value) => value.group === group)
-                  .map(({ id, title }) => (
-                    <option key={id} value={id}>
-                      {title}
-                    </option>
-                  ))}
-                {group === "Media · Music" && output && (
-                  <option value="music_output">Output policy</option>
-                )}
-                {group === "Media · Music" && roots && (
-                  <option value="music_roots">Library folders</option>
-                )}
+                {(group === "Media · Music"
+                  ? musicNavigation
+                  : configurationSections.filter((value) => value.group === group)
+                ).map(({ id, title }) => (
+                  <option key={id} value={id}>
+                    {title}
+                  </option>
+                ))}
               </optgroup>
             ))}
           </select>
@@ -144,11 +188,7 @@ export function BackendConfiguration({
             </div>
             <div className="configuration-subgroup">Music</div>
             <div className="configuration-subgroup-items">
-              {configurationSections
-                .filter(({ group }) => group === "Media · Music")
-                .map(({ id, title }) => navigation(id, title))}
-              {output && navigation("music_output", "Output policy")}
-              {roots && navigation("music_roots", "Library folders")}
+              {musicNavigation.map(({ id, title }) => navigation(id, title))}
             </div>
           </div>
         </nav>
@@ -163,12 +203,6 @@ export function BackendConfiguration({
             >
               <div className="configuration-messages">
                 <Alert error={resource.error} />
-                {section !== "music_roots" && (
-                  <p className="muted">
-                    Library folder changes can restart the API and worker. Account saves do not
-                    restart the app. Other host settings are managed by the operator.
-                  </p>
-                )}
                 {state?.restart_required && (
                   <div className="configuration-notice" role="status">
                     <div>
@@ -189,70 +223,27 @@ export function BackendConfiguration({
                   <p role="status">Refreshing settings. The last loaded values are shown.</p>
                 )}
               </div>
-              <div hidden={!backendSection}>
+              <div hidden={!currentSection}>
                 <ConfigurationCard title={currentSection?.title ?? "Settings"}>
                   <p className="muted">{currentSection?.description}</p>
                   {!state && !resource.error && <p role="status">Loading settings…</p>}
-                  {state &&
-                    fresh &&
-                    backendSection === "tls" &&
-                    state.active.environment !== "single_user" &&
-                    state.active.tls_mode === "azure_dns" && (
-                      <ManagedCertificateStatus revision={state.active_revision} />
-                    )}
-                  {state && backendSection === "music_sharing" && (
-                    <>
-                      <SharingWorkerStatus revision={state.saved_revision} />
-                      <h3>Saved sharing configuration</h3>
-                      <p>These are saved worker settings, not a live sharing status report.</p>
-                    </>
+                  {section === "music_acquisition" && (
+                    <div className="subcard-stack">
+                      <Subcard title="Soulseek account">
+                        <div className="soulseek-card-content">
+                          <SoulseekAccount
+                            disabled={policyReadOnly || !fresh}
+                            refreshKey={accountRefresh}
+                          />
+                        </div>
+                      </Subcard>
+                    </div>
                   )}
-                  {state && backendSection && (
-                    <SectionSummary configuration={state.saved} section={backendSection} />
-                  )}
-                  {state && backendSection === "music_providers" && (
-                    <ArtistPhotoBindings
-                      readOnly={policyReadOnly || !fresh}
-                      enabled={state.active.services.artist_images.includes("wikimedia-commons")}
-                    />
-                  )}
-                  {state && backendSection && (
-                    <details className="configuration-details">
-                      <summary>Advanced</summary>
-                      {state.saved_requires_validation && (
-                        <p>Saved settings need full validation before all components restart.</p>
-                      )}
-                      <h3>
-                        {backendSection === "music_sharing"
-                          ? "API configuration snapshot"
-                          : "Currently running"}
-                      </h3>
-                      {backendSection === "music_sharing" && (
-                        <p>The API snapshot does not report the separate worker configuration.</p>
-                      )}
-                      <SectionSummary configuration={state.active} section={backendSection} />
-                      <dl className="properties">
-                        <dt>Active revision</dt>
-                        <dd>
-                          <code>{state.active_revision}</code>
-                        </dd>
-                        <dt>Saved revision</dt>
-                        <dd>
-                          <code>{state.saved_revision}</code>
-                        </dd>
-                      </dl>
-                    </details>
+                  {providerSections.some(({ id }) => id === section) && (
+                    <p>Settings are not available yet.</p>
                   )}
                 </ConfigurationCard>
               </div>
-              {backendSection === "music_acquisition" && (
-                <ConfigurationCard title="Soulseek account">
-                  <SoulseekAccount
-                    disabled={policyReadOnly || !fresh}
-                    refreshKey={accountRefresh}
-                  />
-                </ConfigurationCard>
-              )}
               <div hidden={section !== "music_output"}>
                 <SettingsSaveTarget.Provider value={section === "music_output" ? saveTarget : null}>
                   {output}
@@ -274,6 +265,69 @@ export function BackendConfiguration({
         </div>
       </div>
     </RefreshContext.Provider>
+  );
+}
+
+export function DiagnosticsPage() {
+  const resource = useResource(
+    (signal) => request<BackendConfigurationState>("/api/system/configuration", { signal }),
+    "backend-configuration",
+  );
+  const state = !resource.error && !resource.loading ? resource.data : undefined;
+  return (
+    <>
+      <header className="page-heading">
+        <h1>Diagnostics</h1>
+        <p>
+          Inspect saved host settings and the API startup snapshot. This page cannot change them.
+        </p>
+      </header>
+      <Alert error={resource.error} />
+      {resource.loading && <p role="status">Loading diagnostics…</p>}
+      <Button variant="secondary" disabled={resource.loading} onClick={resource.refresh}>
+        Refresh diagnostics
+      </Button>
+      {state && (
+        <>
+          <HeaderCard title="Configuration revisions">
+            <p>The API startup snapshot does not confirm the separate worker configuration.</p>
+            {state.restart_required && (
+              <p role="status">
+                Saved host settings differ. Validate them before restarting all components.
+              </p>
+            )}
+            <dl className="properties">
+              <dt>API startup revision</dt>
+              <dd>
+                <code>{state.active_revision}</code>
+              </dd>
+              <dt>Saved revision</dt>
+              <dd>
+                <code>{state.saved_revision}</code>
+              </dd>
+            </dl>
+          </HeaderCard>
+          {configurationSections.map(({ id, title }) => (
+            <HeaderCard key={id} title={title}>
+              <h3>Saved host settings</h3>
+              <SectionSummary configuration={state.saved} section={id} />
+              {state.restart_required && (
+                <>
+                  <h3>API startup snapshot</h3>
+                  <SectionSummary configuration={state.active} section={id} />
+                </>
+              )}
+              {id === "tls" &&
+                state.active.environment !== "single_user" &&
+                state.active.tls_mode === "azure_dns" && (
+                  <ManagedCertificateStatus revision={state.active_revision} />
+                )}
+              {id === "music_sharing" && <SharingWorkerStatus revision={state.saved_revision} />}
+            </HeaderCard>
+          ))}
+        </>
+      )}
+    </>
   );
 }
 

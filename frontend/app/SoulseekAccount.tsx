@@ -158,7 +158,6 @@ export function SoulseekAccount({
             />
           )}
         </SettingsRow>
-        <p>Saving stores the account. It does not sign in or enable downloads.</p>
         <SettingsSaveButton form={formId} type="submit" disabled={!canSave} busy={command.busy}>
           Save account
         </SettingsSaveButton>

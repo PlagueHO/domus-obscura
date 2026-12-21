@@ -29,7 +29,7 @@ it("keeps passwords write-only and distinguishes storage from connection and cap
   const markup = renderToStaticMarkup(<SoulseekAccount disabled={false} />);
   expect(markup).toContain('type="password"');
   expect(markup).toContain('autoComplete="new-password"');
-  expect(markup).toContain("It does not sign in or enable downloads.");
+  expect(markup).not.toContain("It does not sign in or enable downloads.");
   expect(markup).toContain("Save account");
   expect(markup).not.toContain("Restart and apply account");
 });

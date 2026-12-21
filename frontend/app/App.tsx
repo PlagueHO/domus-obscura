@@ -37,11 +37,12 @@ import {
   Subcard,
   Switch,
 } from "./components/ui";
-import { Album, Artist, Settings } from "./Catalog";
+import { Album, Artist, ArtistPhotoManager, Settings } from "./Catalog";
 import { RequestPage } from "./Request";
 import { Library } from "./Library";
 import { SetupWizard, needsLibrarySetup } from "./LibrarySetup";
 import { LibraryMaintenance } from "./LibraryMaintenance";
+import { DiagnosticsPage } from "./BackendConfiguration";
 import { Inbox } from "./Inbox";
 import { Search } from "./Search";
 import { Recovery, recoveryJobFilter } from "./Recovery";
@@ -402,9 +403,11 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
       ? "Decisions"
       : section === "library-scans"
         ? "Library scans"
-        : section
-          ? section.charAt(0).toUpperCase() + section.slice(1)
-          : "Home";
+        : section === "artist-photos"
+          ? "Artist photos"
+          : section
+            ? section.charAt(0).toUpperCase() + section.slice(1)
+            : "Home";
   const routeId = parts[2] ? decodeURIComponent(parts[2]) : "";
   const routeVersion = Number(parts[3]);
   function changed() {
@@ -422,6 +425,16 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
     page = <Search key={search} term={search} locations={locations} />;
   } else if (parts[1] === "artist" && routeId) {
     page = <Artist key={routeId} id={routeId} locations={locations} />;
+  } else if (route === "/artist-photos") {
+    page = (
+      <>
+        <header className="page-heading">
+          <h1>Artist photos</h1>
+          <p>Manage artist photo links.</p>
+        </header>
+        <ArtistPhotoManager />
+      </>
+    );
   } else if (parts[1] === "album" && routeId) {
     page = (
       <Album
@@ -538,6 +551,8 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
         </Button>
       </Card>
     );
+  } else if (route === "/diagnostics") {
+    page = <DiagnosticsPage />;
   } else if (route === "/library-scans") {
     page = (
       <LibraryMaintenance
@@ -737,7 +752,7 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
       <nav className="sidebar" aria-label="Music navigation">
         <a
           href="#/"
-          className={`side-link ${!["settings", "recovery", "library-scans", "setup"].includes(section) ? "selected" : ""}`}
+          className={`side-link ${!["settings", "recovery", "library-scans", "setup", "diagnostics", "artist-photos"].includes(section) ? "selected" : ""}`}
           aria-label="Media"
           title="Media"
         >
@@ -764,7 +779,26 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
           <Icon name="scan" />
           <span className="sr-only">Library scans</span>
         </a>
+        <a
+          href="#/artist-photos"
+          className={`side-link ${route === "/artist-photos" ? "selected" : ""}`}
+          aria-label="Artist photos"
+          title="Artist photos"
+          aria-current={route === "/artist-photos" ? "page" : undefined}
+        >
+          <Icon name="image" />
+          <span className="sr-only">Artist photos</span>
+        </a>
         <div className="sidebar-utilities">
+          <a
+            className={`side-link ${route === "/diagnostics" ? "selected" : ""}`}
+            href="#/diagnostics"
+            aria-label="Diagnostics"
+            title="Diagnostics"
+            aria-current={route === "/diagnostics" ? "page" : undefined}
+          >
+            <Icon name="scan" />
+          </a>
           <a
             className="side-link"
             href="#/components"

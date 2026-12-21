@@ -170,7 +170,7 @@ independent host-configuration reload. Normal versioned SQLite commands and
 managed certificate renewal remain separate from host-configuration changes.
 
 Application components now have no host JSON writer or API-only host reload.
-Their old HTTP routes return `410 Gone`. System settings shows redacted saved and
+Their old HTTP routes return `410 Gone`. Diagnostics shows redacted saved and
 active summaries. `domus configuration-check` supplies passive validation while
 components are stopped. The SQLite editing-policy flag remains independent.
 Existing configuration paths, old locks and pending files are preserved.

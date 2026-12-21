@@ -11,14 +11,20 @@ import { PhotoCredit } from "./ArtistPhoto";
 export function ArtistPhotoBindings({
   readOnly,
   enabled,
+  initialArtist,
+  onChanged,
 }: {
   readOnly: boolean;
   enabled: boolean;
+  initialArtist?: string | undefined;
+  onChanged?: ((artistId: string) => void) | undefined;
 }) {
   const initial =
+    initialArtist ??
     new URLSearchParams(typeof location === "undefined" ? "" : location.hash.split("?")[1]).get(
       "artist",
-    ) ?? "";
+    ) ??
+    "";
   const [artistId, setArtistId] = useState(initial);
   const [file, setFile] = useState("File:");
   const [checked, setChecked] = useState<ArtistPhotoCheck>();
@@ -72,6 +78,7 @@ export function ArtistPhotoBindings({
       };
       await request("/api/system/artist-photos/save", { body });
       bindings.refresh();
+      onChanged?.(body.selection.artist.id);
       if (current === revision.current) {
         setChecked(undefined);
         setPermitted(false);
@@ -85,6 +92,7 @@ export function ArtistPhotoBindings({
       });
       invalidate();
       bindings.refresh();
+      onChanged?.(binding.photo.artist.id);
       setMessage("Artist photo link removed. No library media was changed.");
     });
   return (

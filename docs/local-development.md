@@ -54,10 +54,10 @@ selects it with an existing shared file cache through a coordinated restart.
 Changing saved JSON alone does not activate it. Do not run live photo checks
 without separate approval for provider access.
 
-Open System > Media > Music > Providers to manage photo links. Enter the exact
+Open Artist photos in the sidebar to manage photo links. Enter the exact
 MusicBrainz artist UUID and Commons `File:` title. Check the photo, review the
 loaded preview and complete credit, then confirm permitted use and save.
-The artist page has a link that fills in its exact identity. Binding saves are
+The artist page has a control that fills in its exact identity. Binding saves are
 separate from backend JSON saves. They do not change library files or cover
 approvals. Failed checks and stale saves retain the browser draft.
 

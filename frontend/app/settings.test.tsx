@@ -48,12 +48,34 @@ describe("system library settings", () => {
     expect(markup).toContain("<form");
     expect(markup).toContain("Save output settings");
     expect(markup).toContain("Manage the application and shared Music library.");
-    expect(markup).toContain("These settings apply to the shared library.");
+    expect(markup).toContain("<h2>Music files</h2>");
+    expect(markup).toContain(
+      "Set audio formats, artwork size, file names and tag rules for new music.",
+    );
+    expect(markup).toContain("Manage the primary library and backup folders.");
     expect(markup).toContain("400 × 400 px · Recommended");
     expect(markup).not.toContain("Legacy ·");
     expect(markup).toContain('value="&lt;Title&gt;.&lt;ext&gt;"');
-    expect(markup).toContain("Existing plans keep their frozen settings.");
   });
+
+  it.each([true, false])(
+    "uses library folder subcards for music settings (read-only: %s)",
+    (readOnly) => {
+      const markup = render({ policy: { read_only: readOnly } });
+      for (const title of [
+        "Audio profiles",
+        "Preferred profile and artwork",
+        "File names",
+        "Tag policy",
+        "Primary library",
+        "Backup libraries",
+      ]) {
+        expect(markup).toContain(
+          `<section class="subcard" aria-label="${title}"><header class="subcard-header"><h3>${title}</h3>`,
+        );
+      }
+    },
+  );
 
   it("shows separate accepted and preferred combinations and root configuration", () => {
     const markup = render({ policy: { read_only: false } });
