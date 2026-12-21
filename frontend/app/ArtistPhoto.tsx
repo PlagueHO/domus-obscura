@@ -28,7 +28,15 @@ export function PhotoCredit({ rights }: { rights: ImageRights }) {
   );
 }
 
-export function ArtistPhoto({ id, title }: { id: string; title: string }) {
+export function ArtistPhoto({
+  id,
+  title,
+  revision = 0,
+}: {
+  id: string;
+  title: string;
+  revision?: number;
+}) {
   const element = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
   useEffect(() => {
@@ -54,12 +62,12 @@ export function ArtistPhoto({ id, title }: { id: string; title: string }) {
             { signal },
           )
         : Promise.resolve({ status: "disabled" }),
-    `${id}:${visible}`,
+    `${id}:${visible}:${revision}`,
   );
   return (
     <div ref={element}>
       <ArtistPhotoView
-        key={id}
+        key={`${id}:${revision}`}
         title={title}
         state={visible ? photo.data : undefined}
         loading={visible && photo.loading}

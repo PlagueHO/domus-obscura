@@ -13,8 +13,9 @@ import type { Location } from "../src/generated/Location";
 import type { StoredPlan } from "../src/generated/StoredPlan";
 import type { AudioProfile } from "../src/generated/AudioProfile";
 import type { LibrarySetup } from "../src/generated/LibrarySetup";
+import type { BackendConfigurationState } from "../src/generated/BackendConfigurationState";
 import { query, request } from "./api";
-import { useCommand, useMetadataResource } from "./hooks";
+import { useCommand, useMetadataResource, useResource } from "./hooks";
 import {
   Alert,
   Button,
@@ -27,11 +28,13 @@ import {
   LoadingState,
   Pager,
   SettingsRow,
+  Subcard,
   Switch,
   SettingsSaveButton,
 } from "./components/ui";
 import { AlbumCard, Icon } from "./components/Media";
 import { ArtistPhoto } from "./ArtistPhoto";
+import { ArtistPhotoBindings } from "./ArtistPhotoBindings";
 import { BackendConfiguration, ConfigurationCard } from "./BackendConfiguration";
 import { LocalMatches } from "./LocalMatches";
 import { AudioProfileSelect, audioProfileLabel, outputWithAudioPolicy } from "./audio-profiles";
@@ -45,6 +48,8 @@ export function ReleaseCard({ release }: { release: CatalogReleaseSummary }) {
 
 export function Artist({ id, locations = [] }: { id: string; locations?: Location[] }) {
   const [albumsReady, setAlbumsReady] = useState(false);
+  const [managingPhoto, setManagingPhoto] = useState(false);
+  const [photoRevision, setPhotoRevision] = useState(0);
   const artist = useMetadataResource(
     (signal) =>
       request<CatalogResult<CatalogArtist>>(`/api/discovery/artists/${encodeURIComponent(id)}`, {
@@ -59,7 +64,7 @@ export function Artist({ id, locations = [] }: { id: string; locations?: Locatio
   return (
     <>
       <header className="hero artist-hero album-hero">
-        <ArtistPhoto key={id} id={id} title={identity?.name ?? id} />
+        <ArtistPhoto key={id} id={id} title={identity?.name ?? id} revision={photoRevision} />
         <div>
           <h1>{identity?.name ?? "Artist"}</h1>
           <p>
@@ -80,22 +85,64 @@ export function Artist({ id, locations = [] }: { id: string; locations?: Locatio
             >
               MusicBrainz
             </a>
-            <a
-              className="button button-secondary"
-              href={`#/settings?section=music_providers&artist=${encodeURIComponent(id)}`}
+            <Button
+              variant="secondary"
+              aria-expanded={managingPhoto}
+              onClick={() => setManagingPhoto(!managingPhoto)}
             >
-              Manage artist photo
-            </a>
+              {managingPhoto ? "Close photo management" : "Manage artist photo"}
+            </Button>
           </div>
         </div>
       </header>
       <Alert error={artist.error} />
       {artist.loading && <p role="status">Loading artist identity…</p>}
+      {managingPhoto && (
+        <ArtistPhotoManager
+          artistId={id}
+          onChanged={(changedArtist) => {
+            if (changedArtist === id) setPhotoRevision((value) => value + 1);
+          }}
+        />
+      )}
       {identity && (
         <LocalMatches locations={locations} queries={[{ artist: identity.name, album: null }]} />
       )}
       {albumsReady && <ArtistAlbums key={id} id={id} />}
     </>
+  );
+}
+
+export function ArtistPhotoManager({
+  artistId,
+  onChanged,
+}: {
+  artistId?: string | undefined;
+  onChanged?: ((artistId: string) => void) | undefined;
+}) {
+  const resource = useResource(
+    (signal) => request<BackendConfigurationState>("/api/system/configuration", { signal }),
+    "artist-photo-configuration",
+  );
+  const state = !resource.error && !resource.loading ? resource.data : undefined;
+  return (
+    <HeaderCard title="Manage artist photo">
+      <Alert error={resource.error} />
+      {Boolean(resource.error) && (
+        <Button variant="secondary" onClick={resource.refresh}>
+          Retry photo settings
+        </Button>
+      )}
+      {resource.loading && <p role="status">Loading photo settings…</p>}
+      {state && (
+        <ArtistPhotoBindings
+          initialArtist={artistId}
+          onChanged={onChanged}
+          readOnly={state.active.system_settings_read_only || state.saved.system_settings_read_only}
+          enabled={state.active.services.artist_images.includes("wikimedia-commons")}
+        />
+      )}
+    </HeaderCard>
   );
 }
 
@@ -540,67 +587,86 @@ export function Settings({
         onRefreshRelated={onReload}
         relatedLoading={loading}
         output={
-          <ConfigurationCard title="Output policy">
+          <ConfigurationCard title="Music files">
+            <p className="muted">
+              Set audio formats, artwork size, file names and tag rules for new music.
+            </p>
             <Alert error={error} />
             {savedVersion !== undefined && (
-              <p role="status">Output policy saved. New plans use version {savedVersion}.</p>
+              <p role="status">Music file settings saved. New plans use version {savedVersion}.</p>
             )}
             {settings ? (
-              <>
-                <p>
-                  These settings apply to the shared library. New plans use saved changes
-                  immediately. Existing plans keep their frozen settings.
-                </p>
-                {readOnly ? (
-                  <>
-                    <p role="status">
-                      This form is read-only. The administrator controls this mode in the server
-                      JSON configuration.
-                    </p>
-                    <dl className="properties">
-                      <dt>Accepted audio profiles</dt>
-                      <dd>
-                        {settings.policy.accepted
-                          .map((profile) => audioProfileLabel(profile, settings.audio_profiles))
-                          .join("; ")}
-                      </dd>
-                      <dt>Preferred audio profile</dt>
-                      <dd>
-                        {audioProfileLabel(settings.policy.preferred, settings.audio_profiles)}
-                      </dd>
-                      <dt>Artwork size</dt>
-                      <dd>
-                        {settings.settings.artwork_size === "small"
-                          ? "200 × 200 px"
-                          : settings.settings.artwork_size === "recommended"
-                            ? "400 × 400 px"
-                            : settings.settings.artwork_size === "large"
-                              ? "800 × 800 px"
-                              : "Legacy · up to 1200 × 1200 px"}
-                      </dd>
-                      <dt>Album folder template</dt>
-                      <dd>
-                        <code>{settings.settings.template.folder}</code>
-                      </dd>
-                      <dt>Track filename template</dt>
-                      <dd>
-                        <code>{settings.settings.template.filename}</code>
-                      </dd>
-                    </dl>
-                    <FrozenTagPolicy policy={settings.settings.tag_policy ?? defaultTagPolicy()} />
-                  </>
-                ) : (
-                  <SystemOutputForm
-                    key={settings.version}
-                    settings={settings}
-                    disabled={loading || Boolean(error)}
-                    onSaved={(version) => {
-                      setSavedVersion(version);
-                      onSaved();
-                    }}
-                  />
-                )}
-              </>
+              readOnly ? (
+                <div className="subcard-stack">
+                  <Subcard title="Audio profiles">
+                    <div className="music-files-card-content">
+                      <p role="status">
+                        This form is read-only. The administrator controls this mode in the server
+                        JSON configuration.
+                      </p>
+                      <dl className="properties">
+                        <dt>Accepted audio profiles</dt>
+                        <dd>
+                          {settings.policy.accepted
+                            .map((profile) => audioProfileLabel(profile, settings.audio_profiles))
+                            .join("; ")}
+                        </dd>
+                      </dl>
+                    </div>
+                  </Subcard>
+                  <Subcard title="Preferred profile and artwork">
+                    <div className="music-files-card-content">
+                      <dl className="properties">
+                        <dt>Preferred audio profile</dt>
+                        <dd>
+                          {audioProfileLabel(settings.policy.preferred, settings.audio_profiles)}
+                        </dd>
+                        <dt>Artwork size</dt>
+                        <dd>
+                          {settings.settings.artwork_size === "small"
+                            ? "200 × 200 px"
+                            : settings.settings.artwork_size === "recommended"
+                              ? "400 × 400 px"
+                              : settings.settings.artwork_size === "large"
+                                ? "800 × 800 px"
+                                : "Legacy · up to 1200 × 1200 px"}
+                        </dd>
+                      </dl>
+                    </div>
+                  </Subcard>
+                  <Subcard title="File names">
+                    <div className="music-files-card-content">
+                      <dl className="properties">
+                        <dt>Album folder template</dt>
+                        <dd>
+                          <code>{settings.settings.template.folder}</code>
+                        </dd>
+                        <dt>Track filename template</dt>
+                        <dd>
+                          <code>{settings.settings.template.filename}</code>
+                        </dd>
+                      </dl>
+                    </div>
+                  </Subcard>
+                  <Subcard title="Tag policy">
+                    <div className="music-files-card-content">
+                      <FrozenTagPolicy
+                        policy={settings.settings.tag_policy ?? defaultTagPolicy()}
+                      />
+                    </div>
+                  </Subcard>
+                </div>
+              ) : (
+                <SystemOutputForm
+                  key={settings.version}
+                  settings={settings}
+                  disabled={loading || Boolean(error)}
+                  onSaved={(version) => {
+                    setSavedVersion(version);
+                    onSaved();
+                  }}
+                />
+              )
             ) : loading ? (
               <p role="status">Loading system output settings…</p>
             ) : error ? (
@@ -643,7 +709,7 @@ function LibraryFoldersCard({
 }) {
   return (
     <HeaderCard
-      title="Library folders"
+      title="Libraries"
       className="configuration-section"
       actions={
         <HeaderIconAction href="#/library-scans" label="Open Library scans">
@@ -651,6 +717,7 @@ function LibraryFoldersCard({
         </HeaderIconAction>
       }
     >
+      <p className="muted">Manage the primary library and backup folders.</p>
       <Alert error={error} />
       {loading && !locations.length ? (
         <LoadingState label="Loading library folders…" />
@@ -717,129 +784,151 @@ function SystemOutputForm({
   return (
     <form
       id={formId}
+      className="subcard-stack"
       onSubmit={(event) => {
         event.preventDefault();
         void command.run(save);
       }}
     >
-      <fieldset className="audio-profile-options" disabled={saving}>
-        <legend>Accepted audio profiles</legend>
-        <p>Select every profile the shared library accepts.</p>
-        {settings.audio_profiles.map((choice) => (
-          <SettingsRow key={choice.profile} label={choice.label}>
+      <Subcard title="Audio profiles">
+        <div className="music-files-card-content">
+          <Alert error={command.error} />
+          {Boolean(command.error) && (
+            <p>
+              Your edits are kept. If the saved version changed, reload system settings before
+              trying again.
+            </p>
+          )}
+          <fieldset className="audio-profile-options" disabled={saving}>
+            <legend>Accepted audio profiles</legend>
+            <p>Select every profile the shared library accepts.</p>
+            {settings.audio_profiles.map((choice) => (
+              <SettingsRow key={choice.profile} label={choice.label}>
+                {(control) => (
+                  <Switch
+                    {...control}
+                    checked={accepted.includes(choice.profile)}
+                    onChange={(checked) => {
+                      setAudioPolicy((current) => ({
+                        ...current,
+                        accepted: checked
+                          ? [...current.accepted, choice.profile]
+                          : current.accepted.filter((profile) => profile !== choice.profile),
+                      }));
+                    }}
+                  />
+                )}
+              </SettingsRow>
+            ))}
+            <p className="muted">
+              MP3 VBR requires actual bitrate variation. It has no preset or average-bitrate target.
+              FLAC is lossless and has no fixed bitrate. M4A is not supported.
+            </p>
+          </fieldset>
+        </div>
+      </Subcard>
+      <Subcard title="Preferred profile and artwork">
+        <div className="music-files-card-content">
+          <SettingsRow
+            label="Preferred audio profile"
+            hint="New album requests start with this choice. Other accepted choices remain available. No download or fallback starts automatically."
+          >
             {(control) => (
-              <Switch
+              <AudioProfileSelect
                 {...control}
-                checked={accepted.includes(choice.profile)}
-                onChange={(checked) => {
-                  setAudioPolicy((current) => ({
-                    ...current,
-                    accepted: checked
-                      ? [...current.accepted, choice.profile]
-                      : current.accepted.filter((profile) => profile !== choice.profile),
-                  }));
-                }}
+                value={audioPolicy.preferred}
+                accepted={accepted}
+                descriptors={settings.audio_profiles}
+                disabled={saving}
+                onChange={(preferred) => setAudioPolicy((current) => ({ ...current, preferred }))}
               />
             )}
           </SettingsRow>
-        ))}
-        <p className="muted">
-          MP3 VBR requires actual bitrate variation. It has no preset or average-bitrate target.
-          FLAC is lossless and has no fixed bitrate. M4A is not supported.
-        </p>
-      </fieldset>
-      <SettingsRow
-        label="Preferred audio profile"
-        hint="New album requests start with this choice. Other accepted choices remain available. No download or fallback starts automatically."
-      >
-        {(control) => (
-          <AudioProfileSelect
-            {...control}
-            value={audioPolicy.preferred}
-            accepted={accepted}
-            descriptors={settings.audio_profiles}
-            disabled={saving}
-            onChange={(preferred) => setAudioPolicy((current) => ({ ...current, preferred }))}
-          />
-        )}
-      </SettingsRow>
-      {!validAudio && (
-        <p role="alert">
-          Select at least one accepted profile, then select a preferred profile from that selection.
-        </p>
-      )}
-      <SettingsRow
-        label="Artwork size"
-        hint="This is a maximum size. The image keeps its shape and is never enlarged."
-      >
-        {(control) => (
-          <select
-            {...control}
-            value={draft.artwork_size ?? "legacy"}
-            disabled={saving}
-            onChange={(event) => {
-              const value = event.target.value;
-              if (value === "small" || value === "recommended" || value === "large")
-                setDraft((current) => ({ ...current, artwork_size: value }));
-              else if (value === "legacy" && saved.artwork_size === null)
-                setDraft((current) => ({ ...current, artwork_size: null }));
-            }}
+          {!validAudio && (
+            <p role="alert">
+              Select at least one accepted profile, then select a preferred profile from that
+              selection.
+            </p>
+          )}
+          <SettingsRow
+            label="Artwork size"
+            hint="This is a maximum size. The image keeps its shape and is never enlarged."
           >
-            <option value="small">200 × 200 px</option>
-            <option value="recommended">400 × 400 px · Recommended</option>
-            <option value="large">800 × 800 px</option>
-            {saved.artwork_size === null && (
-              <option value="legacy">Legacy · up to 1200 × 1200 px</option>
+            {(control) => (
+              <select
+                {...control}
+                value={draft.artwork_size ?? "legacy"}
+                disabled={saving}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (value === "small" || value === "recommended" || value === "large")
+                    setDraft((current) => ({ ...current, artwork_size: value }));
+                  else if (value === "legacy" && saved.artwork_size === null)
+                    setDraft((current) => ({ ...current, artwork_size: null }));
+                }}
+              >
+                <option value="small">200 × 200 px</option>
+                <option value="recommended">400 × 400 px · Recommended</option>
+                <option value="large">800 × 800 px</option>
+                {saved.artwork_size === null && (
+                  <option value="legacy">Legacy · up to 1200 × 1200 px</option>
+                )}
+              </select>
             )}
-          </select>
-        )}
-      </SettingsRow>
-      <SettingsRow label="Album folder template" hint="Sets the folder name for new albums." wide>
-        {(control) => (
-          <input
-            {...control}
-            value={draft.template.folder}
+          </SettingsRow>
+        </div>
+      </Subcard>
+      <Subcard title="File names">
+        <div className="music-files-card-content">
+          <SettingsRow
+            label="Album folder template"
+            hint="Sets the folder name for new albums."
+            wide
+          >
+            {(control) => (
+              <input
+                {...control}
+                value={draft.template.folder}
+                disabled={saving}
+                onChange={(event) =>
+                  setDraft((current) => ({
+                    ...current,
+                    template: { ...current.template, folder: event.target.value },
+                  }))
+                }
+              />
+            )}
+          </SettingsRow>
+          <SettingsRow
+            label="Track filename template"
+            hint="Sets the file names for new tracks. The server validates templates without changing saved plans or renaming files."
+            wide
+          >
+            {(control) => (
+              <input
+                {...control}
+                value={draft.template.filename}
+                disabled={saving}
+                onChange={(event) =>
+                  setDraft((current) => ({
+                    ...current,
+                    template: { ...current.template, filename: event.target.value },
+                  }))
+                }
+              />
+            )}
+          </SettingsRow>
+        </div>
+      </Subcard>
+      <Subcard title="Tag policy">
+        <div className="music-files-card-content">
+          <TagPolicyFields
+            policy={draft.tag_policy ?? defaultTagPolicy()}
             disabled={saving}
-            onChange={(event) =>
-              setDraft((current) => ({
-                ...current,
-                template: { ...current.template, folder: event.target.value },
-              }))
-            }
+            onChange={(tag_policy) => setDraft((current) => ({ ...current, tag_policy }))}
           />
-        )}
-      </SettingsRow>
-      <TagPolicyFields
-        policy={draft.tag_policy ?? defaultTagPolicy()}
-        disabled={saving}
-        onChange={(tag_policy) => setDraft((current) => ({ ...current, tag_policy }))}
-      />
-      <SettingsRow
-        label="Track filename template"
-        hint="Sets the file names for new tracks. The server validates templates without changing saved plans or renaming files."
-        wide
-      >
-        {(control) => (
-          <input
-            {...control}
-            value={draft.template.filename}
-            disabled={saving}
-            onChange={(event) =>
-              setDraft((current) => ({
-                ...current,
-                template: { ...current.template, filename: event.target.value },
-              }))
-            }
-          />
-        )}
-      </SettingsRow>
-      <Alert error={command.error} />
-      {Boolean(command.error) && (
-        <p>
-          Your edits are kept. If the saved version changed, reload system settings before trying
-          again.
-        </p>
-      )}
+        </div>
+      </Subcard>
       <SettingsSaveButton
         form={formId}
         type="submit"

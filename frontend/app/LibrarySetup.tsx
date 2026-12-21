@@ -293,7 +293,7 @@ export function SetupWizard({
         </Button>
       </header>
       <ol className="step-rail" aria-label="Library setup steps">
-        {["Primary library", "Output policy", "Finish setup"].map((label, index) => (
+        {["Primary library", "Music files", "Finish setup"].map((label, index) => (
           <li
             key={label}
             data-state={index === step ? "current" : index < step ? "done" : "future"}
@@ -378,7 +378,7 @@ export function SetupWizard({
               </Button>
             </>
           )}
-          <a href="#/settings?section=music_output">Review output policy</a>
+          <a href="#/settings?section=music_output">Review music files</a>
           <div className="actions">
             <Button variant="secondary" onClick={() => setStep(0)}>
               Back to primary library

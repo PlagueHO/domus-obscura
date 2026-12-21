@@ -181,7 +181,7 @@ for the confirmed filename, defaults, coordinated restart, create-once setup,
 and explicit fresh-setup policy. Host/startup settings belong in `config.json`;
 shared administrator-controlled library policy remains in SQLite.
 The configurable layout and external state binding remain incomplete.
-System settings shows redacted host configuration without host-edit controls.
+Diagnostics shows redacted host configuration without host-edit controls.
 Artwork size, accepted audio formats, preferred formats, quality priorities,
 output templates and future tag rules are system-wide library policy, not
 per-user preferences. All users share the same library. Only the system
@@ -195,7 +195,7 @@ production administrator role. Before adding other production users, enforce
 administrator-only system-setting writes in the backend. The read-only switch
 is an additional operator restriction, not a replacement for authorization.
 
-Show supported host and provider settings with their configured states and
+Show supported host and provider settings on Diagnostics with their configured states and
 whether a change needs a process restart. Distinguish saved
 configuration from the configuration currently active in each process. Never show
 a saved change as active before it takes effect.
@@ -206,7 +206,7 @@ policy. Only an operator can change it outside the UI. Host JSON remains
 read-only even when this flag is `false`. Versioned shared-library output policy
 remains in SQLite. Artist-photo bindings retain their separate guarded commands.
 System settings is a route inside the main application, with its normal header
-and navigation. Its cog opens host configuration, shared output policy and library
+and navigation. Its cog opens shared output policy, account settings and library
 folders. Folder cards show the primary/backup role, configured path and saved scan
 status. Internal storage references stay in expandable safety details.
 Registration offers only operator-selected folders and preserves native identity,
@@ -289,10 +289,8 @@ Changing JSON never starts sharing or opens a listener. Stop all components,
 edit and validate the file, then restart them. Listener address and port are
 explicit; automatic port mapping remains disabled.
 
-Open each section directly to its saved settings summary. Use the shared Component
-library and a compact restart notice when saved backend changes need
-activation. Keep running values and revision identifiers
-under Advanced. Do not present a configuration-state dashboard as the main task.
+Keep operator-managed values and revision identifiers on the separate Diagnostics
+page. Use a compact restart notice when saved backend changes need activation.
 Use a section picker on narrow screens.
 
 Typed section validation merges selected drafts with saved JSON in memory and

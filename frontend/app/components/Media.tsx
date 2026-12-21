@@ -14,6 +14,7 @@ export type IconName =
   | "home"
   | "search"
   | "music"
+  | "image"
   | "queue"
   | "inbox"
   | "settings"
@@ -37,6 +38,7 @@ export function Icon({ name }: { name: IconName }) {
     home: "m3 10 9-7 9 7v10H4V10m5 10v-7h6v7",
     search: "m16 16 5 5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0",
     music: "M9 18V5l12-2v13M9 7l12-2M9 18c0 2-6 4-6 1s6-4 6-1Zm12-2c0 2-6 4-6 1s6-4 6-1Z",
+    image: "M4 4h16v16H4V4Zm0 12 5-5 4 4 2-2 5 5M15 8h.01",
     queue: "M8 6h13M8 12h13M8 18h13M3 6h1m-1 6h1m-1 6h1",
     inbox: "M4 4h16v16H4V4m0 9h5l1 3h4l1-3h5",
     settings:

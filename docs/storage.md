@@ -208,7 +208,7 @@ native Linux-host or concurrent-container acceptance.
 
 Existing host JSON now has no application writer or API-only reload lifecycle.
 The old save and reload routes return `410 Gone` under both SQLite policy flag
-values. Browser guards remain active. System settings shows redacted saved and
+values. Browser guards remain active. Diagnostics shows redacted saved and
 active summaries with coordinated restart guidance, while versioned SQLite
 output policy and artist-photo bindings retain their existing commands.
 `domus configuration-check` validates saved JSON without opening a listener.

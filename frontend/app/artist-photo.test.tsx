@@ -66,4 +66,10 @@ describe("artist photo evidence", () => {
       expect(markup).not.toContain("Save artist photo link");
     }
   });
+  it("uses the current artist as the initial photo-link identity", () => {
+    const markup = renderToStaticMarkup(
+      <ArtistPhotoBindings readOnly={false} enabled initialArtist="artist-id" />,
+    );
+    expect(markup).toContain('value="artist-id"');
+  });
 });
