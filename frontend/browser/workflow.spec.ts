@@ -694,9 +694,18 @@ test("host configuration is read-only and old write routes preserve startup stat
   const initial: BackendConfigurationState = await (
     await page.request.get("/api/system/configuration")
   ).json();
+  await expect(page.getByRole("heading", { name: "General", exact: true })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: /^Listen address/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Save changes", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Reload/ })).toHaveCount(0);
+  await page.goto("/#/diagnostics");
+  await expect(page.getByRole("heading", { name: "Diagnostics", exact: true })).toBeVisible();
   await expect(
-    page.getByText("Other host settings are managed by the operator.", { exact: false }),
+    page.getByText(
+      "Inspect saved host settings and the API startup snapshot. This page cannot change them.",
+    ),
   ).toBeVisible();
+  await expect(page.getByText(initial.active_revision, { exact: true }).first()).toBeVisible();
   await expect(page.getByRole("textbox", { name: /^Listen address/ })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Save changes", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Reload/ })).toHaveCount(0);
