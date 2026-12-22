@@ -279,11 +279,10 @@ mod tests {
         let (release, blocked) = std::sync::mpsc::channel();
         let (exited, exiting) = std::sync::mpsc::channel();
         let (finished, completion) = std::sync::mpsc::channel();
-        let owner = std::thread::spawn(move || {
+        let owner = std::thread::spawn(move || -> std::io::Result<()> {
             let runtime = tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
-                .build()
-                .expect("test runtime");
+                .build()?;
             let result =
                 runtime.block_on(api.library_check(1, Duration::from_millis(100), move |_| {
                     entered
@@ -299,12 +298,17 @@ mod tests {
                 }));
             assert!(matches!(result, Err(Error::Busy(_))));
             drop(runtime);
-            finished.send(()).expect("test completion");
+            finished
+                .send(())
+                .map_err(|_| std::io::Error::other("test completion receiver closed"))?;
+            Ok(())
         });
         waiting.recv_timeout(Duration::from_secs(5))?;
         let stopped = completion.recv_timeout(Duration::from_secs(2)).is_ok();
         release.send(())?;
-        owner.join().map_err(|_| "test runtime panicked")?;
+        owner
+            .join()
+            .map_err(|_| std::io::Error::other("test runtime panicked"))??;
         exiting.recv_timeout(Duration::from_secs(2))?;
         assert!(stopped, "a stalled library check blocked runtime shutdown");
         Ok(())
