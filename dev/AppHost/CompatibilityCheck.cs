@@ -52,6 +52,9 @@ internal static class CompatibilityCheck
         var origin = inspection.Body.GetProperty("configuration").GetProperty("active")
             .GetProperty("origin").GetString()
             ?? throw new InvalidOperationException("The generated origin is missing.");
+        await notifications.WaitForResourceAsync("domus",
+            resource => resource.Snapshot.Urls.Any(url => url.Url == origin), timeout.Token)
+            .WaitAsync(TimeSpan.FromSeconds(10), timeout.Token);
         await CheckBrowserAsync(root, origin, timeout.Token);
         await CheckTelemetryAsync(root, origin, timeout.Token);
         var unchanged = await control.SendAsync("status");

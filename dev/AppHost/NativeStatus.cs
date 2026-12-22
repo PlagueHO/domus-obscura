@@ -9,6 +9,7 @@ internal sealed class NativeStatus(
     string instance,
     IResource supervisor,
     NativeRole[] roles,
+    Task<PreparedHost> preparation,
     NativeSupervisor owner,
     ResourceNotificationService notifications) : BackgroundService, IHealthCheck
 {
@@ -24,8 +25,17 @@ internal sealed class NativeStatus(
 
   protected override async Task ExecuteAsync(CancellationToken stoppingToken)
   {
+    var prepared = await preparation.WaitAsync(stoppingToken);
     while (!stoppingToken.IsCancellationRequested)
     {
+      if (notifications.TryGetCurrentState(supervisor.Name, out var resource)
+          && !resource.Snapshot.Urls.Any(url => url.Url == prepared.Origin))
+      {
+        await notifications.PublishUpdateAsync(supervisor, resource.ResourceId, snapshot => snapshot with
+        {
+          Urls = snapshot.Urls.Add(new UrlSnapshot("default", prepared.Origin, false)),
+        });
+      }
       await owner.AuthorizeAsync();
       var version = owner.LifecycleVersion;
       var reply = await control.SendAsync("status");
@@ -54,6 +64,7 @@ internal sealed class NativeStatus(
       {
         await owner.PublishRoleAsync(version, role, snapshot => snapshot with
         {
+          IsHidden = role.Name == "worker" && !prepared.HasWorker,
           State = new ResourceStateSnapshot(state, state == "Failed" ? "error" : "info"),
           Properties = [
             new ResourcePropertySnapshot("role", role.Name),

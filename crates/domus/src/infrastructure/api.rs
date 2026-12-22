@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::{OwnedSemaphorePermit, RwLock, Semaphore};
 
@@ -66,6 +66,8 @@ struct Shared {
     request_slots: Semaphore,
     recovery_slots: Arc<Semaphore>,
     folder_slots: Arc<Semaphore>,
+    library_check_slots: Arc<Semaphore>,
+    library_check_roots: Mutex<HashMap<i64, Weak<Semaphore>>>,
     recovery_stopping: std::sync::atomic::AtomicBool,
     event_slots: Arc<Semaphore>,
     broker: Option<RwLock<Arc<EntraBroker>>>,
@@ -374,6 +376,8 @@ impl Api {
             request_slots: Semaphore::new(32),
             recovery_slots: Arc::new(Semaphore::new(1)),
             folder_slots: Arc::new(Semaphore::new(2)),
+            library_check_slots: Arc::new(Semaphore::new(4)),
+            library_check_roots: Mutex::new(HashMap::new()),
             recovery_stopping: std::sync::atomic::AtomicBool::new(false),
             event_slots: Arc::new(Semaphore::new(4)),
             broker: broker.map(|broker| RwLock::new(Arc::new(broker))),
@@ -924,6 +928,71 @@ impl Api {
             })
             .await
             .map_err(ApiError::from)
+    }
+
+    async fn library_check(
+        &self,
+        id: i64,
+        timeout: Duration,
+        check: impl FnOnce(&Store) -> Result<()> + Send + 'static,
+    ) -> Result<()> {
+        let root_slot = {
+            let mut roots = self
+                .0
+                .library_check_roots
+                .lock()
+                .map_err(|_| Error::Internal("library availability check lock failed"))?;
+            roots.retain(|_, slot| slot.strong_count() > 0);
+            if let Some(slot) = roots.get(&id).and_then(Weak::upgrade) {
+                slot
+            } else {
+                let slot = Arc::new(Semaphore::new(1));
+                roots.insert(id, Arc::downgrade(&slot));
+                slot
+            }
+        };
+        tokio::time::timeout(timeout, async {
+            let root_permit = root_slot
+                .acquire_owned()
+                .await
+                .map_err(|_| Error::Internal("library root check admission closed"))?;
+            let permit = self
+                .0
+                .library_check_slots
+                .clone()
+                .acquire_owned()
+                .await
+                .map_err(|_| Error::Internal("library availability check admission closed"))?;
+            let source = self
+                .0
+                .services
+                .database
+                .run(|store| Ok(store.source()))
+                .await?;
+            let (sender, receiver) = tokio::sync::oneshot::channel();
+            std::thread::Builder::new()
+                .name("library-availability".into())
+                .spawn(move || {
+                    let _permit = permit;
+                    let _root_permit = root_permit;
+                    let result = source
+                        .open(super::store::StoreOpenMode::ReadCurrent)
+                        .and_then(|store| check(&store));
+                    let _ = sender.send(result);
+                })?;
+            receiver
+                .await
+                .map_err(|_| Error::Internal("library availability check task failed"))?
+        })
+        .await
+        .map_err(|_| Error::Busy("Library availability check timed out; its status is unknown."))?
+    }
+
+    async fn check_location_availability(&self, id: i64) -> Result<()> {
+        self.library_check(id, Duration::from_secs(5), move |store| {
+            crate::application::check_location_availability(store, id)
+        })
+        .await
     }
 
     async fn identity(&self, headers: &HeaderMap) -> ApiResult<super::store::SessionIdentity> {
@@ -1922,8 +1991,7 @@ async fn location_availability(
     State(api): State<Api>,
     Path(id): Path<i64>,
 ) -> ApiResult<StatusCode> {
-    api.database(move |store| crate::application::check_location_availability(store, id))
-        .await?;
+    api.check_location_availability(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

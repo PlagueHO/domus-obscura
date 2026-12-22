@@ -27,7 +27,7 @@ data also defaults under this root. Media libraries are separate.
 
 | Launch                     | Default application root                                              |
 | -------------------------- | --------------------------------------------------------------------- |
-| Windows developer tasks    | `%LOCALAPPDATA%\DomusDev`                                             |
+| Windows developer tasks    | `%LOCALAPPDATA%\domus-dev`                                            |
 | Linux developer tasks      | `$XDG_DATA_HOME/domus-dev`, or `$HOME/.local/share/domus-dev`         |
 | Windows direct application | `%LOCALAPPDATA%\DomusObscura`                                         |
 | Linux direct application   | `$XDG_DATA_HOME/domus-obscura`, or `$HOME/.local/share/domus-obscura` |
@@ -85,10 +85,17 @@ No launcher installs tools, browsers or certificates.
 On Windows, start Aspire:
 
 ```powershell
-.\dev.ps1 dev-aspire
+aspire run
 ```
 
-The default root is `%LOCALAPPDATA%\DomusDev` on Windows and
+Run this command from the repository root. Direct startup prepares the same
+native control helper and build environment as `dev-aspire`. It selects the
+existing developer configuration using `DOMUS_DEV_CONFIG`, then `DOMUS_ROOT`,
+then the default developer root. `DOMUS_DEV_CONFIG` must be an absolute path.
+Direct startup does not create fresh state. For a fresh root, use
+`.\dev.ps1 dev-aspire` on Windows or `cargo task dev-aspire` on Linux.
+
+The default root is `%LOCALAPPDATA%\domus-dev` on Windows and
 `$XDG_DATA_HOME/domus-dev` on Linux. If `XDG_DATA_HOME` is unset, Linux uses
 `$HOME/.local/share/domus-dev`. Set `DOMUS_ROOT` to use a different private root:
 
@@ -112,12 +119,13 @@ and activate configured services, so retained-state startup still needs approval
 Fresh setup, live providers, existing-library writes and trust changes remain
 separate actions.
 
-The launcher prepares native dependencies before AppHost starts.
+Direct startup opens the dashboard while it prepares native dependencies.
+The frontend and Rust processes wait for passive configuration validation.
 `AddRustApp` runs the locked Cargo build with `development-aspire`.
 Build output and role-prefixed API/worker console output appear under **domus**.
 The launcher copies the built native control binary into private temporary
 storage. This keeps status and drain commands available while Cargo replaces
-its output binary. Do not start AppHost directly with `dotnet run`.
+its output binary. Start AppHost with `aspire run`, not `dotnet run`.
 
 ### Dashboard, editing and shutdown
 
@@ -128,12 +136,21 @@ loopback port. Do not enable anonymous dashboard or telemetry access.
 Open the application URL on **domus**, not the Vite endpoint on **frontend**.
 HTTPS configurations keep their existing certificates and validation rules.
 
-**api** and the optional **worker** are observed native roles.
-They have no independent lifecycle controls. **Ready** requires the API session,
+**domus** builds and runs the Rust supervisor. **frontend** runs Vite for
+development assets. **api** and the optional **worker** are Rust child processes
+observed by the supervisor. They have no independent lifecycle controls.
+**Ready** requires the API session,
 active configuration revision, development assets and configured worker heartbeat.
 The AppHost refreshes these checks while running. **Degraded** means a dependency
 failed after startup; inspect the role's readiness property for the reason.
 **Starting**, **Stopping**, **Stopped** and **Failed** are separate states.
+Readiness does not confirm that every library share or database request responds.
+
+The API checks library availability without holding its shared database queue.
+A stalled check reports an unknown library status and does not block unrelated
+database reads. Checks for different roots can run independently. At most four
+checks run at once, and checks for the same root wait for the earlier check.
+If all four checks stall, further checks wait until a slot is free.
 
 Edit connected React or CSS source while the application runs. Vite updates the
 browser without restarting Rust. The Rust listener retains peer, Host, Origin,
@@ -204,9 +221,12 @@ aspire otel logs api --apphost dev\AppHost\AppHost.csproj --limit 10
 ```powershell
 .\dev.ps1 dev-aspire-check
 .\dev.ps1 test --lib --features development-aspire
+pwsh -NoProfile -File dev\AppHost\test-slow-start.ps1
 ```
 
 On Linux, use the same task arguments with `cargo task`.
+The separate PowerShell check uses generated state to verify that the dashboard
+starts during delayed configuration validation. It requires PowerShell 7.
 The generated check uses fresh private temporary state and disabled providers.
 It builds browser assets directly into the private fixture, so asset permission
 checks do not depend on checkout ACLs or a previous frontend build.
@@ -265,11 +285,15 @@ and [Rust OpenTelemetry](https://opentelemetry.io/docs/languages/rust/).
 
 Keep machine-specific selectors in your local shell environment, outside Git.
 The configuration for these tasks is `config.json` directly under the selected
-application root. On Windows, the default is `%LOCALAPPDATA%\DomusDev`. On
+application root. On Windows, the default is `%LOCALAPPDATA%\domus-dev`. On
 Linux, it is `$XDG_DATA_HOME/domus-dev`, falling back to
 `$HOME/.local/share/domus-dev`. Set `DOMUS_ROOT` to select a different root.
 You can also pass one absolute configuration path to inspection and lifecycle
 tasks. An explicit configuration path takes precedence.
+
+Earlier Windows developer tasks used `%LOCALAPPDATA%\DomusDev` by default.
+Set `DOMUS_ROOT` to that path to keep using its existing state. The new default
+does not move or automatically select that state.
 
 Earlier developer launchers used `DOMUS_DEV_ROOT` as the parent of an
 `application` folder. This variable is no longer used. To reuse that state,

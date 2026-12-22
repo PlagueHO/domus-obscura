@@ -28,7 +28,7 @@ Rust, Node.js, pnpm, MSVC with the Windows SDK, and CMake are build prerequisite
 Use the repository pins. The launcher selects the complete MSVC environment.
 Bootstrap restores packages; it does not install system tools.
 
-The `dev` task defaults to `%LOCALAPPDATA%\DomusDev`. Set `DOMUS_ROOT` to
+The `dev` task defaults to `%LOCALAPPDATA%\domus-dev`. Set `DOMUS_ROOT` to
 select a different private root. See [developer workflow](developer-workflow.md).
 Existing explicit secure configuration never falls back to anonymous HTTP.
 See [local development](local-development.md) for optional configured HTTPS.
