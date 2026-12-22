@@ -95,7 +95,7 @@ commands from the clone:
 
 This builds the real connected browser and starts the selected developer
 configuration in the foreground. It asks before creating fresh developer state.
-On Windows, the default developer root is `%LOCALAPPDATA%\DomusDev`. Set
+On Windows, the default developer root is `%LOCALAPPDATA%\domus-dev`. Set
 `DOMUS_ROOT` to use a different private root. On Linux, the default is
 `$XDG_DATA_HOME/domus-dev`, or `$HOME/.local/share/domus-dev` when unset.
 Use `cargo task bootstrap` and `cargo task dev`.

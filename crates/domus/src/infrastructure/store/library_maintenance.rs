@@ -82,18 +82,23 @@ impl Store {
     }
 
     pub fn library_setup(&self) -> Result<LibrarySetup> {
+        let mut setup = self.library_setup_snapshot()?;
+        setup.primary_error = setup.primary_id.and_then(|id| {
+            crate::application::check_location_availability(self, id)
+                .err()
+                .map(|error| error.to_string())
+        });
+        Ok(setup)
+    }
+
+    pub(crate) fn library_setup_snapshot(&self) -> Result<LibrarySetup> {
         let primary = self
             .locations(Page::new(0, 100)?)?
             .into_iter()
             .find(|location| location.kind == "main");
-        let primary_error = primary.as_ref().and_then(|location| {
-            crate::application::check_location_availability(self, location.id)
-                .err()
-                .map(|error| error.to_string())
-        });
         Ok(LibrarySetup {
             primary_id: primary.map(|location| location.id),
-            primary_error,
+            primary_error: None,
             output_configured: self.settings()?.is_some(),
             folders: self.library_folder_options()?,
         })

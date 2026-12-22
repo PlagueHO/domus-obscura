@@ -74,7 +74,7 @@ fn selected_root(
         if windows {
             local_app_data
                 .filter(|path| !path.is_empty())
-                .map(|path| PathBuf::from(path).join("DomusDev"))
+                .map(|path| PathBuf::from(path).join("domus-dev"))
         } else {
             xdg_data_home
                 .filter(|path| !path.is_empty())
@@ -344,6 +344,72 @@ pub fn package(operation: &str, args: &[String]) -> TaskResult {
 
 pub fn run(args: &[String]) -> TaskResult {
     match args[0].as_str() {
+        "dev-aspire-prepare" => {
+            if args.len() != 1 {
+                return Err("dev-aspire-prepare takes no arguments.".into());
+            }
+            let selected = match env::var_os("DOMUS_DEV_CONFIG") {
+                Some(path) => vec![
+                    path.into_string()
+                        .map_err(|_| "The developer configuration path must be UTF-8.")?,
+                ],
+                None => Vec::new(),
+            };
+            let configuration = configuration(&selected)?;
+            if !configuration.try_exists()? {
+                return Err(format!(
+                    "Developer configuration does not exist: {}. Run dev-aspire to set up a fresh root.",
+                    configuration.display()
+                )
+                .into());
+            }
+            run(&["dev-aspire-doctor".into()])?;
+            let native = aspire_native()?;
+            let control_directory = super::private_fixture::tempdir()?;
+            let control = control_directory.path().join(if cfg!(windows) {
+                "domus-control.exe"
+            } else {
+                "domus-control"
+            });
+            std::fs::copy(native, &control)?;
+            let mut command = Command::new("cargo");
+            super::native_jpeg::configure(&mut command)?;
+            let mut environment = std::collections::BTreeMap::new();
+            for name in ["PATH", "INCLUDE", "LIB", "LIBPATH"] {
+                if let Some(value) = env::var_os(name) {
+                    environment.insert(
+                        name.to_owned(),
+                        value.into_string().map_err(|_| {
+                            format!("The {name} build environment variable must be UTF-8.")
+                        })?,
+                    );
+                }
+            }
+            for (name, value) in command.get_envs() {
+                if let Some(value) = value {
+                    environment.insert(
+                        name.to_string_lossy().into_owned(),
+                        value
+                            .to_str()
+                            .ok_or("The native JPEG build environment must be UTF-8.")?
+                            .to_owned(),
+                    );
+                }
+            }
+            println!(
+                "DOMUS_ASPIRE_PREPARED={}",
+                serde_json::json!({
+                    "configuration": configuration,
+                    "control": control,
+                    "environment": environment,
+                })
+            );
+            std::io::stdout().flush()?;
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line)?;
+            control_directory.close()?;
+            Ok(())
+        }
         "dev-aspire-doctor" => {
             if args.len() != 1 {
                 return Err("dev-aspire-doctor takes no arguments.".into());
@@ -453,10 +519,15 @@ pub fn run(args: &[String]) -> TaskResult {
             command
                 .args(["run", "--apphost", "AppHost.csproj"])
                 .current_dir(directory)
-                .env("DOMUS_ASPIRE_CONTROL", control)
                 .env("DOMUS_DEV_CONFIG", configuration);
-            if fixture.is_some() {
+            if let Some(fixture) = &fixture {
+                command
+                    .env_remove("DOMUS_ASPIRE_CONTROL")
+                    .env_remove("DOMUS_DEV_CONFIG")
+                    .env("DOMUS_ROOT", fixture.path().join("application"));
                 command.args(["--non-interactive", "--", "--compatibility-check"]);
+            } else {
+                command.env("DOMUS_ASPIRE_CONTROL", control);
             }
             super::native_jpeg::configure(&mut command)?;
             let result = if fixture.is_some() {
@@ -813,7 +884,7 @@ mod tests {
                 None,
                 true
             ),
-            Some(parent.join("DomusDev"))
+            Some(parent.join("domus-dev"))
         );
         assert_eq!(
             selected_root(

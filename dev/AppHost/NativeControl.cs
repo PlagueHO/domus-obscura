@@ -2,32 +2,49 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 
-internal sealed class NativeControl(string executable, string configuration)
+internal sealed class NativeControl(Func<Task<(string Executable, string Configuration)>> connection)
 {
   internal sealed record Reply(bool Success, JsonElement Body);
 
-  public Task<Reply> InspectAsync() => ExecuteAsync("developer-inspect", configuration);
-  public Task<Reply> SendAsync(string operation) =>
-      ExecuteAsync("developer-control", configuration, operation);
+  internal NativeControl(string executable, string configuration)
+      : this(() => Task.FromResult((executable, configuration))) { }
 
-  private async Task<Reply> ExecuteAsync(params string[] arguments)
+  public Task<Reply> InspectAsync(CancellationToken cancellationToken = default) =>
+      ExecuteAsync("developer-inspect", cancellationToken: cancellationToken);
+  public Task<Reply> SendAsync(string operation) => ExecuteAsync("developer-control", operation);
+
+  private async Task<Reply> ExecuteAsync(
+      string command, string? operation = null, CancellationToken cancellationToken = default)
   {
+    var (executable, configuration) = await connection();
     var start = new ProcessStartInfo(executable)
     {
       UseShellExecute = false,
       RedirectStandardOutput = true,
       RedirectStandardError = true,
     };
-    foreach (var argument in arguments)
-    {
-      start.ArgumentList.Add(argument);
-    }
+    start.ArgumentList.Add(command);
+    start.ArgumentList.Add(configuration);
+    if (operation is not null) start.ArgumentList.Add(operation);
 
     using var process = Process.Start(start)
         ?? throw new InvalidOperationException("Could not run native control.");
     var output = ReadBoundedAsync(process.StandardOutput, 4 * 1024 * 1024);
     var error = ReadBoundedAsync(process.StandardError, 64 * 1024);
-    await process.WaitForExitAsync();
+    try
+    {
+      await process.WaitForExitAsync(cancellationToken);
+    }
+    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+    {
+      try
+      {
+        if (!process.HasExited) process.Kill(entireProcessTree: true);
+      }
+      catch (InvalidOperationException) when (process.HasExited) { }
+      await process.WaitForExitAsync();
+      throw;
+    }
     await error;
     var text = await output;
     if (process.ExitCode != 0)

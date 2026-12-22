@@ -12,7 +12,15 @@ pub struct RegisterSelectedLibraryFolder {
 }
 
 pub(super) async fn library_setup(State(api): State<Api>) -> ApiResult<Json<LibrarySetup>> {
-    Ok(Json(api.database(|store| store.library_setup()).await?))
+    let mut setup = api.database(|store| store.library_setup_snapshot()).await?;
+    if let Some(id) = setup.primary_id {
+        setup.primary_error = api
+            .check_location_availability(id)
+            .await
+            .err()
+            .map(|error| error.to_string());
+    }
+    Ok(Json(setup))
 }
 
 pub(super) async fn register_selected_library_folder(
@@ -156,6 +164,154 @@ mod tests {
             .extensions_mut()
             .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 12345))));
         Ok(request)
+    }
+
+    #[tokio::test]
+    async fn stalled_library_check_does_not_block_database_reads() -> TestResult {
+        let directory = super::super::super::permissions::private_test_directory()?;
+        let media = directory.path().join("media");
+        std::fs::create_dir(&media)?;
+        let backup = directory.path().join("backup");
+        std::fs::create_dir(&backup)?;
+        let store = Store::open(&directory.path().join("state.db"))?;
+        let primary = crate::application::add_location(&store, &media, "main")?;
+        let backup = crate::application::add_location(&store, &backup, "backup")?;
+        let api = Api::development("https://localhost:8443", store)?;
+        let (entered, waiting) = tokio::sync::oneshot::channel();
+        let (release, blocked) = std::sync::mpsc::channel();
+        let checking = api.clone();
+        let task = tokio::spawn(async move {
+            checking
+                .library_check(primary, Duration::from_millis(100), move |_| {
+                    entered
+                        .send(())
+                        .map_err(|_| Error::Internal("test receiver closed"))?;
+                    blocked
+                        .recv()
+                        .map_err(|_| Error::Internal("test sender closed"))?;
+                    Ok(())
+                })
+                .await
+        });
+        waiting.await?;
+        assert!(matches!(task.await?, Err(Error::Busy(_))));
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            api.check_location_availability(backup),
+        )
+        .await??;
+
+        let router = api.clone().router();
+        for path in ["/api/queue", "/api/library/setup"] {
+            let mut request = axum::http::Request::builder()
+                .uri(path)
+                .header(header::HOST, "localhost:8443")
+                .body(axum::body::Body::empty())?;
+            request
+                .extensions_mut()
+                .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 12345))));
+            let timeout = if path == "/api/queue" { 2 } else { 7 };
+            let response = tokio::time::timeout(
+                Duration::from_secs(timeout),
+                router.clone().oneshot(request),
+            )
+            .await??;
+            assert_eq!(response.status(), StatusCode::OK);
+            if path == "/api/library/setup" {
+                let body = axum::body::to_bytes(response.into_body(), 64 * 1024).await?;
+                let setup: serde_json::Value = serde_json::from_slice(&body)?;
+                assert_eq!(setup["primary_id"], primary);
+                assert!(
+                    setup["primary_error"]
+                        .as_str()
+                        .is_some_and(|error| error.contains("timed out"))
+                );
+            }
+        }
+
+        release.send(())?;
+        let permit = tokio::time::timeout(
+            Duration::from_secs(2),
+            api.0.library_check_slots.clone().acquire_many_owned(4),
+        )
+        .await??;
+        drop(permit);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn concurrent_library_checks_wait_for_a_running_check() -> TestResult {
+        let directory = super::super::super::permissions::private_test_directory()?;
+        let store = Store::open(&directory.path().join("state.db"))?;
+        let api = Api::development("https://localhost:8443", store)?;
+        let (entered, waiting) = tokio::sync::oneshot::channel();
+        let (release, blocked) = std::sync::mpsc::channel();
+        let first = api.clone();
+        let task = tokio::spawn(async move {
+            first
+                .library_check(1, Duration::from_secs(2), move |_| {
+                    entered
+                        .send(())
+                        .map_err(|_| Error::Internal("test receiver closed"))?;
+                    blocked
+                        .recv()
+                        .map_err(|_| Error::Internal("test sender closed"))?;
+                    Ok(())
+                })
+                .await
+        });
+        waiting.await?;
+        let second = api.library_check(1, Duration::from_secs(2), |_| Ok(()));
+        tokio::pin!(second);
+        assert!(futures_util::poll!(&mut second).is_pending());
+        release.send(())?;
+        task.await??;
+        second.await?;
+        Ok(())
+    }
+
+    #[test]
+    fn stalled_library_check_does_not_block_runtime_shutdown() -> TestResult {
+        let directory = super::super::super::permissions::private_test_directory()?;
+        let store = Store::open(&directory.path().join("state.db"))?;
+        let api = Api::development("https://localhost:8443", store)?;
+        let (entered, waiting) = std::sync::mpsc::channel();
+        let (release, blocked) = std::sync::mpsc::channel();
+        let (exited, exiting) = std::sync::mpsc::channel();
+        let (finished, completion) = std::sync::mpsc::channel();
+        let owner = std::thread::spawn(move || -> std::io::Result<()> {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()?;
+            let result =
+                runtime.block_on(api.library_check(1, Duration::from_millis(100), move |_| {
+                    entered
+                        .send(())
+                        .map_err(|_| Error::Internal("test receiver closed"))?;
+                    blocked
+                        .recv()
+                        .map_err(|_| Error::Internal("test sender closed"))?;
+                    exited
+                        .send(())
+                        .map_err(|_| Error::Internal("test receiver closed"))?;
+                    Ok(())
+                }));
+            assert!(matches!(result, Err(Error::Busy(_))));
+            drop(runtime);
+            finished
+                .send(())
+                .map_err(|_| std::io::Error::other("test completion receiver closed"))?;
+            Ok(())
+        });
+        waiting.recv_timeout(Duration::from_secs(5))?;
+        let stopped = completion.recv_timeout(Duration::from_secs(2)).is_ok();
+        release.send(())?;
+        owner
+            .join()
+            .map_err(|_| std::io::Error::other("test runtime panicked"))??;
+        exiting.recv_timeout(Duration::from_secs(2))?;
+        assert!(stopped, "a stalled library check blocked runtime shutdown");
+        Ok(())
     }
 
     #[tokio::test]
