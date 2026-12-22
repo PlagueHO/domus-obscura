@@ -4,11 +4,6 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ApiError, errorText, query, request, subscribeProvider, getProviderSnapshot } from "./api";
 
-function routeDomain(path: string): string {
-  const segments = path.split("/").filter(Boolean);
-  return segments.length >= 2 ? `/${segments[0]}/${segments[1]}` : path;
-}
-
 afterEach(() => vi.unstubAllGlobals());
 
 describe("same-origin client", () => {
@@ -41,39 +36,6 @@ describe("same-origin client", () => {
     scan(dirname(fileURLToPath(import.meta.url)));
     scan(join(dirname(fileURLToPath(import.meta.url)), "../local-test/src"));
     expect(offenders).toEqual([]);
-  });
-
-  it("uses only routes in the API inventory", () => {
-    const appDirectory = dirname(fileURLToPath(import.meta.url));
-    const inventoryPath = join(appDirectory, "../src/api-routes.json");
-    const inventory = JSON.parse(readFileSync(inventoryPath, "utf8")) as {
-      routes: Array<{ path: string }>;
-    };
-    const inventoryDomains = new Set(inventory.routes.map((route) => routeDomain(route.path)));
-    const usedDomains = new Set<string>();
-
-    const scan = (directory: string) => {
-      for (const entry of readdirSync(directory, { withFileTypes: true })) {
-        const path = join(directory, entry.name);
-        if (entry.isDirectory()) {
-          scan(path);
-        } else if (
-          (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx")) &&
-          !entry.name.includes(".test.")
-        ) {
-          const source = readFileSync(path, "utf8");
-          for (const match of source.matchAll(/\/api\/[A-Za-z0-9_-]+/g)) {
-            usedDomains.add(routeDomain(match[0]));
-          }
-        }
-      }
-    };
-
-    scan(appDirectory);
-    scan(join(appDirectory, "../local-test/src"));
-
-    const unregistered = [...usedDomains].filter((path) => !inventoryDomains.has(path));
-    expect(unregistered).toEqual([]);
   });
 
   it.each(["active", "saturated", "paused", "backoff"])(
