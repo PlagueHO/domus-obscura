@@ -81,6 +81,9 @@ New primary changes use the same idle activation path. Legacy single-folder
 approvals retain their exact separate activation command.
 Batch retries use the same request ID after a lost Save response. A new review
 uses a new request ID; a retry cannot create another batch with the same ID.
+When the current API and configured worker first confirm an active folder
+revision, record that confirmation durably. Later worker stops or expired
+heartbeats must not remove the completed update from Notifications.
 
 An active batch from a different configuration revision is historical only after
 the current API and configured worker pass startup readiness checks. Settings
