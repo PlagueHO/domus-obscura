@@ -77,12 +77,13 @@ fn backup_library_batch_retains_media_history_and_restores_retired_identity() ->
     )?;
     assert_eq!(std::fs::read(&source.path)?, original);
     assert_eq!(source.backup_change(id)?.state, "approved");
+    let mut store = source.open_store(StoreOpenMode::Existing)?;
     assert!(
-        source
-            .open_store(StoreOpenMode::ReadCurrent)?
+        store
             .library_folder_updates(Page::new(0, 20)?, source.active_revision(), true)?
             .is_empty()
     );
+    drop(store);
     assert_eq!(source.begin_idle_backup_change()?, Some(id));
     let source = source.activate_stopped_primary(id)?;
     let first_update = id;
@@ -94,6 +95,12 @@ fn backup_library_batch_retains_media_history_and_restores_retired_identity() ->
     );
     assert_eq!(
         store.library_folder_updates(Page::new(0, 20)?, source.active_revision(), true)?[0].id,
+        first_update
+    );
+    drop(store);
+    let mut store = source.open_store(StoreOpenMode::Existing)?;
+    assert_eq!(
+        store.library_folder_updates(Page::new(0, 20)?, source.active_revision(), false)?[0].id,
         first_update
     );
     let locations = store.locations(Page::new(0, 100)?)?;
@@ -121,7 +128,7 @@ fn backup_library_batch_retains_media_history_and_restores_retired_identity() ->
     let id = save(&source, selection(&source, keep, &[])?, "remove-one")?;
     assert_eq!(source.begin_idle_backup_change()?, Some(id));
     let source = source.activate_stopped_primary(id)?;
-    let store = source.open_store(StoreOpenMode::ReadCurrent)?;
+    let mut store = source.open_store(StoreOpenMode::Existing)?;
     let updates =
         store.library_folder_updates(Page::new(0, 20)?, source.active_revision(), true)?;
     assert_eq!(
@@ -412,7 +419,7 @@ fn backup_library_mixed_review_rejects_primary_collision_and_replacement() -> Te
     assert_eq!(source.begin_idle_backup_change()?, Some(id));
     let source = source.activate_stopped_primary(id)?;
     assert_eq!(source.backup_change(id)?.state, "failed");
-    let store = source.open_store(StoreOpenMode::ReadCurrent)?;
+    let mut store = source.open_store(StoreOpenMode::Existing)?;
     assert!(
         store
             .library_folder_updates(Page::new(0, 20)?, source.active_revision(), true)?

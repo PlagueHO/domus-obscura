@@ -111,6 +111,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/037_backup_activation_admission.sql"),
     include_str!("../../migrations/038_library_change_scans.sql"),
     include_str!("../../migrations/039_soulseek_account_settings.sql"),
+    include_str!("../../migrations/040_library_activation_confirmation.sql"),
 ];
 
 pub struct Store {

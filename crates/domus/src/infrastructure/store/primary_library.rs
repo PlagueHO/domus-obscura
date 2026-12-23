@@ -57,21 +57,35 @@ pub(super) fn require_idle(connection: &Connection) -> Result<()> {
 
 impl Store {
     pub(crate) fn library_folder_updates(
-        &self,
+        &mut self,
         page: crate::domain::Page,
         active_revision: &str,
         runtime_ready: bool,
     ) -> Result<Vec<LibraryFolderUpdate>> {
-        Ok(self
-            .connection
+        let behavior = if runtime_ready {
+            TransactionBehavior::Immediate
+        } else {
+            TransactionBehavior::Deferred
+        };
+        let transaction = self.connection.transaction_with_behavior(behavior)?;
+        if runtime_ready {
+            transaction.execute(
+                "UPDATE primary_library_changes
+                 SET activation_confirmed_at=COALESCE(activation_confirmed_at, unixepoch())
+                 WHERE state='active' AND request_token IS NOT NULL AND completed_at IS NOT NULL
+                   AND configuration_revision=?1",
+                [active_revision],
+            )?;
+        }
+        let updates = transaction
             .prepare(
                 "SELECT id, completed_at FROM primary_library_changes
              WHERE state='active' AND request_token IS NOT NULL AND completed_at IS NOT NULL
-             AND (?1=0 OR id<?1) AND (configuration_revision<>?2 OR ?3)
-             ORDER BY id DESC LIMIT ?4",
+             AND (?1=0 OR id<?1) AND (configuration_revision<>?2 OR activation_confirmed_at IS NOT NULL)
+             ORDER BY id DESC LIMIT ?3",
             )?
             .query_map(
-                params![page.after(), active_revision, runtime_ready, page.limit()],
+                params![page.after(), active_revision, page.limit()],
                 |row| {
                     Ok(LibraryFolderUpdate {
                         id: row.get(0)?,
@@ -79,7 +93,9 @@ impl Store {
                     })
                 },
             )?
-            .collect::<std::result::Result<Vec<_>, _>>()?)
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        transaction.commit()?;
+        Ok(updates)
     }
 
     pub(crate) fn primary_library_target(&self, root: &str) -> Result<Option<i64>> {
