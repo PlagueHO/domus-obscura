@@ -2,8 +2,44 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { Settings } from "./Catalog";
 import { LibraryFolders } from "./LibraryFolders";
+import { InsetSubcard, TextField } from "./components/ui";
 import type { Location } from "../src/generated/Location";
 import { defaultAudioSettings as settings } from "./test-fixtures/audio";
+
+describe("text field notes", () => {
+  it("adds the note to existing accessible descriptions", () => {
+    const markup = renderToStaticMarkup(
+      <TextField id="location" aria-describedby="other-description" note="Enter a host path." />,
+    );
+    expect(markup).toContain('aria-describedby="other-description location-note"');
+    expect(markup).toContain('id="location-note"');
+  });
+
+  describe("inset subcards", () => {
+    it("uses a labelled section for content and a disabled fieldset for controls", () => {
+      const section = renderToStaticMarkup(
+        <InsetSubcard title="Current folder">D:\Music</InsetSubcard>,
+      );
+      const fieldset = renderToStaticMarkup(
+        <InsetSubcard title="Accepted audio profiles" as="fieldset" disabled>
+          <input type="checkbox" />
+        </InsetSubcard>,
+      );
+      expect(section).toContain('<section class="inset-subcard" aria-label="Current folder">');
+      expect(section).toContain("<h3>Current folder</h3>");
+      expect(fieldset).toContain('<fieldset class="inset-subcard" disabled="">');
+      expect(fieldset).toContain("<legend>Accepted audio profiles</legend>");
+    });
+  });
+
+  it("keeps an existing description without a note", () => {
+    const markup = renderToStaticMarkup(
+      <TextField id="location" aria-describedby="other-description" />,
+    );
+    expect(markup).toContain('aria-describedby="other-description"');
+    expect(markup).not.toContain('id="location-note"');
+  });
+});
 
 function render(props: Partial<React.ComponentProps<typeof Settings>> = {}) {
   return renderToStaticMarkup(
@@ -29,7 +65,6 @@ describe("system library settings", () => {
     expect(markup).toContain("&lt;Album Artist&gt;");
     expect(markup).toContain("&lt;Title&gt;.&lt;ext&gt;");
     expect(markup).not.toContain("<form");
-    expect(markup).not.toContain("Save output settings");
   });
 
   it.each([
@@ -46,7 +81,7 @@ describe("system library settings", () => {
   it("enables typed editing only with explicit permission", () => {
     const markup = render({ policy: { read_only: false } });
     expect(markup).toContain("<form");
-    expect(markup).toContain("Save output settings");
+    expect(markup).toContain(">Save</button>");
     expect(markup).toContain("Manage the application and shared Music library.");
     expect(markup).toContain("<h2>Music files</h2>");
     expect(markup).toContain(
@@ -79,7 +114,9 @@ describe("system library settings", () => {
 
   it("shows separate accepted and preferred combinations and root configuration", () => {
     const markup = render({ policy: { read_only: false } });
-    expect(markup).toContain("Accepted audio profiles");
+    expect(markup).toContain(
+      '<fieldset class="inset-subcard"><legend>Accepted audio profiles</legend>',
+    );
     expect(markup).toContain("Preferred audio profile");
     expect(markup.match(/type="checkbox"/g)).toHaveLength(8);
     expect(markup.match(/type="checkbox"[^>]*checked/g)).toHaveLength(2);
@@ -138,13 +175,16 @@ describe("system library settings", () => {
       expect(markup).toContain('aria-label="Backup folders"');
       expect(markup).toContain('aria-label="Remove E:\\Music" title="Remove E:\\Music"');
       expect(markup).toContain('aria-label="Edit primary folder" title="Edit primary folder"');
-      expect(markup).toContain("Cancel changes</button>");
       expect(markup.match(/>Save<\/button>/g)).toHaveLength(1);
-      expect(markup.indexOf("</table>")).toBeLessThan(markup.indexOf("Add backup</button>"));
+      const backupHeader = markup.indexOf("<h3>Backup libraries</h3>");
+      const backupHeaderEnd = markup.indexOf("</header>", backupHeader);
+      expect(markup.slice(backupHeader, backupHeaderEnd)).toContain(
+        'aria-label="Add backup" title="Add backup"',
+      );
       expect(markup).not.toContain("Check backup changes");
       expect(markup).not.toContain("Restart and apply");
       expect(markup).not.toContain("Save waits for unfinished work");
-      expect(markup).toContain("View Library scans");
+      expect(markup).not.toContain("View Library scans");
     });
 
     it.each([

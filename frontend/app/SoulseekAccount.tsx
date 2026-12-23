@@ -106,7 +106,7 @@ export function SoulseekAccount({
       {status.loading && <p role="status">Loading account settings…</p>}
       {current?.reason && <p role="status">{current.reason}</p>}
       {uncertain && (
-        <p role="status">Save is not confirmed. Select Save account to retry the same request.</p>
+        <p role="status">Save is not confirmed. Select Save to retry the same request.</p>
       )}
       {notice && !dirty && current && <p role="status">Account saved.</p>}
       <form
@@ -159,7 +159,7 @@ export function SoulseekAccount({
           )}
         </SettingsRow>
         <SettingsSaveButton form={formId} type="submit" disabled={!canSave} busy={command.busy}>
-          Save account
+          Save
         </SettingsSaveButton>
       </form>
     </section>

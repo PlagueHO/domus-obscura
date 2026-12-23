@@ -225,7 +225,7 @@ test("library folder settings keep manual primary-led scans and backup checks av
   const remove = backupFolders.getByRole("button", { name: /^Remove / }).first();
   expect((await change.boundingBox())?.width).toBe((await remove.boundingBox())?.width);
   expect((await change.boundingBox())?.height).toBe((await remove.boundingBox())?.height);
-  expect((await add.boundingBox())!.y).toBeGreaterThan((await backupFolders.boundingBox())!.y);
+  expect((await add.boundingBox())!.y).toBeLessThan((await backupFolders.boundingBox())!.y);
   await expect(page.getByRole("textbox", { name: "Server folder path", exact: true })).toHaveCount(
     0,
   );
@@ -913,7 +913,7 @@ test("tag rules freeze exact album review and keep approval separate from local 
   await expect(page.getByRole("combobox", { name: "Copyright mode", exact: true })).toHaveCount(0);
   await page.getByRole("combobox", { name: "Composer action", exact: true }).selectOption("update");
   await page.getByRole("textbox", { name: /^Composer value/ }).fill("  Exact composer  ");
-  await page.getByRole("button", { name: "Save output settings" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText("Music file settings saved.", { exact: false })).toBeVisible();
   await selectAlbums(page);
   await expect(
@@ -991,7 +991,7 @@ test("settings panes scroll independently and keep navigation in view", async ({
   const picker = dialog.getByRole("combobox", { name: "Settings section", exact: true });
   const content = dialog.getByRole("region", { name: "Settings content" });
   const footer = dialog.getByRole("group", { name: "Settings save actions" });
-  const save = footer.getByRole("button", { name: "Save output settings" });
+  const save = footer.getByRole("button", { name: "Save", exact: true });
   const scrollTop = (pane: typeof content) => pane.evaluate((element) => element.scrollTop);
   const bounds = await dialog.boundingBox();
   expect(bounds?.height).toBeCloseTo(360);
@@ -1012,7 +1012,7 @@ test("settings panes scroll independently and keep navigation in view", async ({
   const footerBefore = await footer.boundingBox();
   const contentBefore = await content.boundingBox();
   expect(contentBefore?.height).toBeGreaterThanOrEqual(40);
-  expect(saveBefore?.width).toBe(224);
+  expect(saveBefore?.width).toBe(120);
   expect(saveBefore?.height).toBe(36);
   await expect(save.locator(".button-icon svg")).toBeVisible();
   expect(footerBefore!.x + footerBefore!.width - saveBefore!.x - saveBefore!.width).toBe(12);
@@ -1054,7 +1054,8 @@ test("settings panes scroll independently and keep navigation in view", async ({
     await sidebar.getByRole("button", { name: "General", exact: true }).click();
   }
   await expect(content.getByRole("heading", { name: "General", exact: true })).toBeVisible();
-  await expect(footer).toBeHidden();
+  await expect(footer.getByRole("button", { name: "Close", exact: true })).toBeEnabled();
+  await expect(save).toHaveCount(0);
   await expect.poll(() => scrollTop(content)).toBe(0);
   expect(await dialog.boundingBox()).toEqual(bounds);
   expect(await close.boundingBox()).toEqual(chromeBefore);
@@ -1122,7 +1123,7 @@ test("settings policy is version-bound and read-only; keyboard and reduced motio
   await expect(rows.first()).toBeVisible();
   const toggle = rows.first();
   const wasChecked = await toggle.isChecked();
-  const save = page.getByRole("button", { name: "Save output settings" });
+  const save = page.getByRole("button", { name: "Save", exact: true });
   await expect(save).toBeDisabled();
   await toggle.press("Space");
   await expect(toggle).toBeChecked({ checked: !wasChecked });

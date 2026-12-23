@@ -243,7 +243,7 @@ export function LibraryFolderChange({
         >
           <SettingsRow
             label={`${title} folder`}
-            hint="Enter a path on the host or browse for a folder."
+            hint="Enter a path on the host or browse for a folder. For SMB or NFS, the application account needs read access."
             wide
           >
             {(control) => (
@@ -303,6 +303,7 @@ export function LibraryFolderChange({
                 </>
               )}
               <SettingsSaveButton
+                width="large"
                 type="button"
                 disabled={busy || !available || (backup && !separate)}
                 busy={command.busy}

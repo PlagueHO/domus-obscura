@@ -77,9 +77,25 @@ fn backup_library_batch_retains_media_history_and_restores_retired_identity() ->
     )?;
     assert_eq!(std::fs::read(&source.path)?, original);
     assert_eq!(source.backup_change(id)?.state, "approved");
+    assert!(
+        source
+            .open_store(StoreOpenMode::ReadCurrent)?
+            .library_folder_updates(Page::new(0, 20)?, source.active_revision(), true)?
+            .is_empty()
+    );
     assert_eq!(source.begin_idle_backup_change()?, Some(id));
     let source = source.activate_stopped_primary(id)?;
+    let first_update = id;
     let mut store = source.open_store(StoreOpenMode::Existing)?;
+    assert!(
+        store
+            .library_folder_updates(Page::new(0, 20)?, source.active_revision(), false)?
+            .is_empty()
+    );
+    assert_eq!(
+        store.library_folder_updates(Page::new(0, 20)?, source.active_revision(), true)?[0].id,
+        first_update
+    );
     let locations = store.locations(Page::new(0, 100)?)?;
     assert_eq!(locations.len(), 3);
     assert_eq!(store.primary_library_selection()?, primary_id);
@@ -106,6 +122,16 @@ fn backup_library_batch_retains_media_history_and_restores_retired_identity() ->
     assert_eq!(source.begin_idle_backup_change()?, Some(id));
     let source = source.activate_stopped_primary(id)?;
     let store = source.open_store(StoreOpenMode::ReadCurrent)?;
+    let updates =
+        store.library_folder_updates(Page::new(0, 20)?, source.active_revision(), true)?;
+    assert_eq!(
+        updates.iter().map(|update| update.id).collect::<Vec<_>>(),
+        vec![id, first_update]
+    );
+    assert_eq!(
+        store.library_folder_updates(Page::new(id, 1)?, source.active_revision(), false)?[0].id,
+        first_update
+    );
     assert_eq!(store.locations(Page::new(0, 100)?)?.len(), 2);
     assert_eq!(
         serde_json::to_value(store.location(backup_id)?)?,
@@ -387,6 +413,11 @@ fn backup_library_mixed_review_rejects_primary_collision_and_replacement() -> Te
     let source = source.activate_stopped_primary(id)?;
     assert_eq!(source.backup_change(id)?.state, "failed");
     let store = source.open_store(StoreOpenMode::ReadCurrent)?;
+    assert!(
+        store
+            .library_folder_updates(Page::new(0, 20)?, source.active_revision(), true)?
+            .is_empty()
+    );
     let locations = store.locations(Page::new(0, 100)?)?;
     assert_eq!(locations.len(), 1);
     assert_eq!(library_path(&locations[0]), old.path());

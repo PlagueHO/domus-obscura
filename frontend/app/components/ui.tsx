@@ -4,6 +4,7 @@ import {
   useId,
   useSyncExternalStore,
   type ButtonHTMLAttributes,
+  type ComponentPropsWithRef,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -94,58 +95,60 @@ export function Button({
   );
 }
 
-export const SettingsSaveTarget = createContext<HTMLDivElement | null>(null);
+export const SettingsSaveTarget = createContext<{
+  footer: HTMLDivElement;
+  actions: HTMLDivElement;
+} | null>(null);
 
 export function SettingsSaveButton({
   description,
-  onCancel,
-  cancelDisabled,
+  width = "medium",
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
   busy?: boolean;
   description?: string | undefined;
-  onCancel?: () => void;
-  cancelDisabled?: boolean;
+  width?: "medium" | "large";
 }) {
   const target = useContext(SettingsSaveTarget);
   const descriptionId = useId();
+  const note = description && (
+    <p id={descriptionId} className="settings-save-note">
+      {description}
+    </p>
+  );
   const button = (
+    <Button
+      {...props}
+      aria-describedby={
+        description
+          ? [props["aria-describedby"], descriptionId].filter(Boolean).join(" ")
+          : props["aria-describedby"]
+      }
+      width={width}
+      icon={
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          aria-hidden="true"
+        >
+          <path d="M4 3h13l4 4v14H3V3h1Zm3 0v6h10V3M7 21v-8h10v8" />
+        </svg>
+      }
+    />
+  );
+  return target ? (
     <>
-      {description && (
-        <p id={descriptionId} className="settings-save-note">
-          {description}
-        </p>
-      )}
-      <div className="settings-save-actions">
-        {onCancel && (
-          <Button variant="secondary" width="medium" disabled={cancelDisabled} onClick={onCancel}>
-            Cancel changes
-          </Button>
-        )}
-        <Button
-          {...props}
-          aria-describedby={
-            description
-              ? [props["aria-describedby"], descriptionId].filter(Boolean).join(" ")
-              : props["aria-describedby"]
-          }
-          width="large"
-          icon={
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.7"
-              aria-hidden="true"
-            >
-              <path d="M4 3h13l4 4v14H3V3h1Zm3 0v6h10V3M7 21v-8h10v8" />
-            </svg>
-          }
-        />
-      </div>
+      {note && createPortal(note, target.footer)}
+      {createPortal(button, target.actions)}
+    </>
+  ) : (
+    <>
+      {note}
+      <div className="settings-save-actions">{button}</div>
     </>
   );
-  return target ? createPortal(button, target) : button;
 }
 
 export function DialogHeader({
@@ -161,7 +164,9 @@ export function DialogHeader({
 }) {
   return (
     <header className="dialog-heading">
-      <h2 id={titleId}>{title}</h2>
+      <div className="dialog-title">
+        <h2 id={titleId}>{title}</h2>
+      </div>
       <p id={descriptionId}>{children}</p>
     </header>
   );
@@ -210,6 +215,30 @@ export function Subcard({
         <h3>{title}</h3>
         {actions}
       </header>
+      {children}
+    </section>
+  );
+}
+
+export function InsetSubcard({
+  title,
+  children,
+  ...options
+}: {
+  title: string;
+  children: ReactNode;
+} & ({ as: "fieldset"; disabled?: boolean } | { as?: "section" })) {
+  if (options.as === "fieldset") {
+    return (
+      <fieldset className="inset-subcard" disabled={options.disabled}>
+        <legend>{title}</legend>
+        {children}
+      </fieldset>
+    );
+  }
+  return (
+    <section className="inset-subcard" aria-label={title}>
+      <h3>{title}</h3>
       {children}
     </section>
   );
@@ -369,6 +398,31 @@ export type Status = keyof typeof STATUS_TONES;
 
 export function StatusBadge({ status, children }: { status: Status; children?: ReactNode }) {
   return <Badge tone={STATUS_TONES[status]}>{children ?? status}</Badge>;
+}
+
+export function TextField({
+  note,
+  id,
+  "aria-describedby": describedBy,
+  ...props
+}: ComponentPropsWithRef<"input"> & { note?: ReactNode }) {
+  const generatedId = useId();
+  const inputId = id ?? generatedId;
+  const noteId = note ? `${inputId}-note` : undefined;
+  return (
+    <div className="text-field">
+      <input
+        {...props}
+        id={inputId}
+        aria-describedby={[describedBy, noteId].filter(Boolean).join(" ") || undefined}
+      />
+      {note && (
+        <p className="text-field-note muted" id={noteId}>
+          {note}
+        </p>
+      )}
+    </div>
+  );
 }
 
 /** One settings line: label and hint on the left, control or value on the right. */

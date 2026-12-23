@@ -515,6 +515,10 @@ impl Api {
                 post(inspect_backup_libraries).layer(DefaultBodyLimit::max(16384)),
             )
             .route(
+                "/api/library/backups/notifications",
+                get(library_folder_notifications),
+            )
+            .route(
                 "/api/library/backups/changes",
                 get(latest_backup_libraries_change)
                     .post(save_backup_libraries)

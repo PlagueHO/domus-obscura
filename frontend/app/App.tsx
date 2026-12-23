@@ -6,6 +6,7 @@ import type { SystemSettingsPolicy } from "../src/generated/SystemSettingsPolicy
 import type { JobSummary } from "../src/generated/JobSummary";
 import type { StoredQuestion } from "../src/generated/StoredQuestion";
 import type { LibrarySetup } from "../src/generated/LibrarySetup";
+import type { LibraryFolderUpdate } from "../src/generated/LibraryFolderUpdate";
 import { ApiError, request, type LocalStatus } from "./api";
 import { StartupGate } from "./Startup";
 import { WorkerRequests } from "./WorkerRequests";
@@ -26,6 +27,7 @@ import {
   HeaderCard,
   IconBadge,
   HeaderIconAction,
+  InsetSubcard,
   LoadingState,
   Pager,
   ProviderWaiting,
@@ -36,6 +38,7 @@ import {
   StatusBadge,
   Subcard,
   Switch,
+  TextField,
 } from "./components/ui";
 import { Album, Artist, ArtistPhotoManager, Settings } from "./Catalog";
 import { RequestPage } from "./Request";
@@ -106,6 +109,48 @@ function SettingsDialog({ children, onDismiss }: { children: ReactNode; onDismis
   );
 }
 
+function LibraryFolderNotifications() {
+  const [pages, setPages] = useState([0]);
+  const after = pages.at(-1) ?? 0;
+  const updates = useResource(
+    (signal) =>
+      request<LibraryFolderUpdate[]>(`/api/library/backups/notifications?after=${after}&limit=20`, {
+        signal,
+      }),
+    `library-folder-notifications:${after}`,
+    15000,
+  );
+  const visible = updates.error ? undefined : updates.data;
+  return (
+    <Card title="Library folder updates">
+      <Alert error={updates.error} />
+      {updates.loading && !visible && <p role="status">Loading updates…</p>}
+      {visible?.map((update) => (
+        <div className="list-row" key={update.id}>
+          <div>
+            <strong>Library folders updated</strong>
+            <p>
+              <time dateTime={new Date(update.completed_at * 1000).toISOString()}>
+                {new Date(update.completed_at * 1000).toLocaleString()}
+              </time>
+            </p>
+          </div>
+        </div>
+      ))}
+      {!updates.loading && !updates.error && !visible?.length && <Empty>No folder updates.</Empty>}
+      <Pager
+        busy={updates.loading}
+        previous={pages.length > 1 ? () => setPages(pages.slice(0, -1)) : undefined}
+        next={
+          visible?.length === 20
+            ? () => setPages([...pages, visible[visible.length - 1]!.id])
+            : undefined
+        }
+      />
+    </Card>
+  );
+}
+
 function ComponentLibrary() {
   const [checked, setChecked] = useState(false);
   const [lossless, setLossless] = useState(true);
@@ -139,9 +184,10 @@ function ComponentLibrary() {
           Keyboard-accessible explicit acknowledgement
         </Check>
         <div className="settings-save-footer">
-          <SettingsSaveButton disabled onCancel={() => {}} cancelDisabled>
-            Save settings
-          </SettingsSaveButton>
+          <Button variant="secondary" width="medium" icon={<Icon name="close" />} disabled>
+            Close
+          </Button>
+          <SettingsSaveButton disabled>Save</SettingsSaveButton>
         </div>
       </Card>
       <Card title="Folder dialog layout">
@@ -155,7 +201,12 @@ function ComponentLibrary() {
         <SettingsRow label="Example location" wide>
           {(attributes) => (
             <div className="path-field">
-              <input {...attributes} readOnly value="D:\Example library" />
+              <TextField
+                {...attributes}
+                readOnly
+                value="D:\Example library"
+                note="Enter a folder path on the application host."
+              />
               <Button variant="secondary" width="small" disabled>
                 Browse…
               </Button>
@@ -163,10 +214,10 @@ function ComponentLibrary() {
           )}
         </SettingsRow>
         <DialogFooter>
-          <Button variant="secondary" width="small" disabled>
+          <Button variant="secondary" width="medium" icon={<Icon name="close" />} disabled>
             Cancel
           </Button>
-          <Button width="small" disabled>
+          <Button width="medium" icon={<Icon name="plus" />} disabled>
             Add
           </Button>
         </DialogFooter>
@@ -237,12 +288,28 @@ function ComponentLibrary() {
       <HeaderCard title="Header-only card" actions={<Badge>No body</Badge>} />
       <HeaderCard title="Subcards and compact lists">
         <div className="subcard-stack">
+          <InsetSubcard title="Inset subcard">
+            <p>A titled container without header actions.</p>
+          </InsetSubcard>
+          <InsetSubcard title="Inset form group" as="fieldset">
+            <SettingsRow label="Accept lossless audio">
+              {(control) => <Switch {...control} checked={lossless} onChange={setLossless} />}
+            </SettingsRow>
+          </InsetSubcard>
           <Subcard
             title="Backup libraries"
             actions={
-              <Button width="medium" variant="secondary" icon={<Icon name="plus" />}>
-                Add backup
-              </Button>
+              <div className="subcard-actions">
+                <HeaderIconAction label="Add example" onClick={() => {}}>
+                  <Icon name="plus" />
+                </HeaderIconAction>
+                <HeaderIconAction label="Edit example" onClick={() => {}}>
+                  <Icon name="edit" />
+                </HeaderIconAction>
+                <HeaderIconAction label="Refresh example" onClick={() => {}}>
+                  <Icon name="refresh" />
+                </HeaderIconAction>
+              </div>
             }
           >
             <CompactTable label="Backup folders" columns={["Folder", "Status"]}>
@@ -262,6 +329,16 @@ function ComponentLibrary() {
           </Subcard>
           <Subcard title="Empty list">
             <p className="subcard-note">No backup libraries.</p>
+          </Subcard>
+          <Subcard
+            title="Text action"
+            actions={
+              <Button width="medium" variant="secondary" icon={<Icon name="plus" />}>
+                Add backup
+              </Button>
+            }
+          >
+            <p className="subcard-note">A compact text action.</p>
           </Subcard>
         </div>
       </HeaderCard>
@@ -841,7 +918,7 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
         {problemsOpen && (
           <aside className="problems-panel app-drawer" aria-label="Notifications">
             <div className="section-heading">
-              <h2>Needs attention</h2>
+              <h2>Notifications</h2>
               <Button variant="ghost" onClick={() => setProblemsOpen(false)}>
                 Close
               </Button>
@@ -862,6 +939,7 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
             ) : (
               !local.data?.last_error && <Empty>No problems in the loaded queue page.</Empty>
             )}
+            <LibraryFolderNotifications />
           </aside>
         )}
         {utility && (

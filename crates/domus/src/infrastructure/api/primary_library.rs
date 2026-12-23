@@ -211,16 +211,7 @@ pub(super) async fn backup_libraries_change(
         .await
         .map_err(|_| Error::Internal("backup status task failed"))??;
     if change.state == "active" {
-        let mut ready = control_status(&api).await?.available;
-        if let Some(worker) = &api.0.production_worker {
-            let capacity = worker.queue_capacity;
-            let status = api
-                .database(move |store| store.worker_status(capacity))
-                .await?;
-            ready &= status.online
-                && !status.stopping
-                && status.active_revision.as_deref() == Some(active_revision.as_str());
-        }
+        let ready = library_runtime_ready(&api, &active_revision).await?;
         change.runtime_ready =
             ready && change.configuration_revision.as_deref() == Some(active_revision.as_str());
         change.historical = ready
@@ -231,6 +222,33 @@ pub(super) async fn backup_libraries_change(
     }
 
     Ok(Json(change))
+}
+
+async fn library_runtime_ready(api: &Api, active_revision: &str) -> ApiResult<bool> {
+    let mut ready = control_status(api).await?.available;
+    if let Some(worker) = &api.0.production_worker {
+        let capacity = worker.queue_capacity;
+        let status = api
+            .database(move |store| store.worker_status(capacity))
+            .await?;
+        ready &= status.online
+            && !status.stopping
+            && status.active_revision.as_deref() == Some(active_revision);
+    }
+    Ok(ready)
+}
+
+pub(super) async fn library_folder_notifications(
+    State(api): State<Api>,
+    Query(query): Query<PageQuery>,
+) -> ApiResult<Json<Vec<crate::infrastructure::store::LibraryFolderUpdate>>> {
+    let page = query.page()?;
+    let revision = api.configuration_service()?.active_revision().to_owned();
+    let ready = library_runtime_ready(&api, &revision).await?;
+    Ok(Json(
+        api.database(move |store| store.library_folder_updates(page, &revision, ready))
+            .await?,
+    ))
 }
 
 pub(super) async fn latest_backup_libraries_change(

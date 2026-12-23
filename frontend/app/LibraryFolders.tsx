@@ -20,6 +20,7 @@ import {
   SettingsRow,
   SettingsSaveButton,
   Subcard,
+  TextField,
 } from "./components/ui";
 import { Icon } from "./components/Media";
 import { FolderPicker } from "./FolderPicker";
@@ -76,6 +77,7 @@ function FolderDialog({
         Enter a folder path on the application host, or browse to select one.
       </DialogHeader>
       <form
+        className="dialog-form"
         onSubmit={(event) => {
           event.preventDefault();
           if (busy || !path.trim()) return;
@@ -85,38 +87,58 @@ function FolderDialog({
           });
         }}
       >
-        <SettingsRow label="Location" wide>
-          {(attributes) => (
-            <div className="path-field">
-              <input
-                {...attributes}
-                ref={input}
-                autoFocus
-                required
-                maxLength={4096}
-                value={path}
-                disabled={busy}
-                onChange={(event) => setPath(event.target.value)}
-                placeholder="D:\Music or \\server\share\Music"
-              />
-              <Button
-                variant="secondary"
-                width="small"
-                icon={<Icon name="folder" />}
-                disabled={busy}
-                onClick={() => setPicking(true)}
-              >
-                Browse…
-              </Button>
-            </div>
-          )}
-        </SettingsRow>
-        <Alert error={command.error} />
+        <div className="dialog-content">
+          <SettingsRow label="Location" wide>
+            {(attributes) => (
+              <div className="path-field">
+                <TextField
+                  {...attributes}
+                  note={
+                    <>
+                      For SMB or NFS, enter a host path such as <code>\\server\Music</code> or{" "}
+                      <code>/mnt/music</code>. The application account needs read access.
+                    </>
+                  }
+                  ref={input}
+                  autoFocus
+                  required
+                  maxLength={4096}
+                  value={path}
+                  disabled={busy}
+                  onChange={(event) => setPath(event.target.value)}
+                  placeholder="D:\Music or \\server\share\Music"
+                />
+                <Button
+                  variant="secondary"
+                  width="small"
+                  icon={<Icon name="folder" />}
+                  disabled={busy}
+                  onClick={() => setPicking(true)}
+                >
+                  Browse…
+                </Button>
+              </div>
+            )}
+          </SettingsRow>
+          <Alert error={command.error} />
+        </div>
         <DialogFooter>
-          <Button variant="secondary" width="small" disabled={command.busy} onClick={onClose}>
+          <Button
+            variant="secondary"
+            width="medium"
+            icon={<Icon name="close" />}
+            disabled={command.busy}
+            onClick={onClose}
+          >
             Cancel
           </Button>
-          <Button type="submit" width="small" disabled={busy || !path.trim()} busy={command.busy}>
+          <Button
+            type="submit"
+            width="medium"
+            icon={<Icon name={primary ? "check" : "plus"} />}
+            disabled={busy || !path.trim()}
+            busy={command.busy}
+          >
             {primary ? "Update" : "Add"}
           </Button>
         </DialogFooter>
@@ -339,16 +361,6 @@ export function LibraryFolders({
     }
   }
 
-  async function cancelChanges() {
-    if (busy || !dirty) return;
-    saveId.current = undefined;
-    setPrimaryPath(undefined);
-    setRemoved([]);
-    setAdditions([]);
-    setPreview(undefined);
-    setConfirmed(false);
-  }
-
   function folderStatus(location: Location) {
     if (disabled || status.error || status.loading)
       return (
@@ -391,20 +403,9 @@ export function LibraryFolders({
 
   function removeButton(path: string, onClick: () => void, undo = false) {
     const label = `${undo ? "Undo removal of" : "Remove"} ${path}`;
-    return undo ? (
-      <Button
-        variant="secondary"
-        width="small"
-        disabled={busy || !available}
-        aria-label={label}
-        title={label}
-        onClick={onClick}
-      >
-        Undo
-      </Button>
-    ) : (
+    return (
       <HeaderIconAction label={label} disabled={busy || !available} onClick={onClick}>
-        <Icon name="close" />
+        <Icon name={undo ? "undo" : "close"} />
       </HeaderIconAction>
     );
   }
@@ -460,7 +461,18 @@ export function LibraryFolders({
             />
           )}
         </Subcard>
-        <Subcard title="Backup libraries">
+        <Subcard
+          title="Backup libraries"
+          actions={
+            <HeaderIconAction
+              label="Add backup"
+              disabled={busy || !available || (!primary && primaryPath === undefined)}
+              onClick={() => setDialog("backup")}
+            >
+              <Icon name="plus" />
+            </HeaderIconAction>
+          }
+        >
           {backups.length || additions.length ? (
             <CompactTable
               label="Backup folders"
@@ -539,17 +551,6 @@ export function LibraryFolders({
               No backup folders. Add a backup to include it in library scans.
             </p>
           )}
-          <div className="library-folder-actions">
-            <Button
-              variant="secondary"
-              width="medium"
-              icon={<Icon name="plus" />}
-              disabled={busy || !available || (!primary && primaryPath === undefined)}
-              onClick={() => setDialog("backup")}
-            >
-              Add backup
-            </Button>
-          </div>
           {legacyChange?.backup && (
             <LibraryFolderChange
               key={legacyChange.id}
@@ -563,10 +564,6 @@ export function LibraryFolders({
           )}
         </Subcard>
       </div>
-      <p className="muted">
-        <a href="#/library-scans">View Library scans</a> for scan progress, results, and errors. No
-        media is moved or deleted.
-      </p>
       {dirty && preview && (
         <>
           {preview.scan_only_paths.length > 0 && (
@@ -597,8 +594,6 @@ export function LibraryFolders({
       )}
       <SettingsSaveButton
         type="button"
-        onCancel={() => void command.run(cancelChanges)}
-        cancelDisabled={busy || !dirty}
         description={
           dirty && preview && !applying && !uncertain
             ? "Save waits for unfinished work, then restarts the API and worker together."
@@ -646,7 +641,7 @@ export function LibraryFolders({
           </Button>
         </div>
       )}
-      {change && !change.historical && (
+      {change && !change.historical && !(change.state === "active" && change.runtime_ready) && (
         <div role="status" className="primary-library-result">
           <strong>
             {change.state === "failed"
@@ -654,9 +649,7 @@ export function LibraryFolders({
                 ? "Folder changes cancelled"
                 : "Folder changes failed"
               : change.state === "active"
-                ? change.runtime_ready
-                  ? "Library folders updated"
-                  : "Activation not confirmed"
+                ? "Activation not confirmed"
                 : change.state === "approved"
                   ? "Folder changes saved, waiting"
                   : "Applying folder changes"}

@@ -3,7 +3,7 @@
 ## Soulseek account setup
 
 Open **System settings > Acquisition** and find **Soulseek account**.
-Enter the username and password, then select **Save account**. Save stores the
+Enter the username and password, then select **Save**. Save stores the
 account immediately, without restarting components or waiting for jobs and scans.
 Both inputs remain visible. The saved username remains in its input, and a fixed
 placeholder mask represents the saved password. Leave Password untouched to keep

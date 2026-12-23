@@ -34,6 +34,8 @@ async function fixture(page: Page) {
     locationScan: undefined as LibraryChangeScan | undefined,
     coverage: "unknown",
     locationError: null as string | null,
+    failNotifications: false,
+    notificationUpdates: undefined as { id: number; completed_at: number }[] | undefined,
   };
   const backup: Location = {
     id: 9001,
@@ -124,7 +126,19 @@ async function fixture(page: Page) {
   await page.route("**/api/library/backups/**", async (route) => {
     const request = route.request();
     expect(request.headers()["x-domus-csrf"]).toBe(request.method() === "POST" ? "1" : undefined);
-    if (request.url().endsWith("/inspect")) {
+    if (request.url().includes("/notifications?")) {
+      if (state.failNotifications)
+        return route.fulfill({ status: 503, json: { error: "Updates are unavailable." } });
+      const after = Number(new URL(request.url()).searchParams.get("after"));
+      const updates =
+        state.notificationUpdates ??
+        (state.saved && state.phase === "active" && state.runtimeReady
+          ? [{ id: 77, completed_at: 1700000000 }]
+          : []);
+      return route.fulfill({
+        json: updates.filter((update) => !after || update.id < after).slice(0, 20),
+      });
+    } else if (request.url().endsWith("/inspect")) {
       const draft: Draft = request.postDataJSON();
       state.inspections.push(draft);
       if (draft.additions.includes("bad")) {
@@ -172,6 +186,15 @@ async function add(page: Page, path: string) {
   await dialog.getByRole("button", { name: "Add", exact: true }).click();
   return dialog;
 }
+
+test("network paths can be entered directly in the location dialog", async ({ page }) => {
+  const state = await fixture(page);
+  await page.goto("/#/settings?section=music_roots");
+  for (const path of ["\\\\generated-host\\Music", "/mnt/generated-music"]) {
+    await expect(await add(page, path)).toHaveCount(0);
+    expect(state.inspections.at(-1)?.additions).toContain(path);
+  }
+});
 
 test("the first primary and backup can be selected before the first Save", async ({ page }) => {
   const state = await fixture(page);
@@ -223,6 +246,21 @@ test("primary and backup changes share one validated draft and one Save", async 
   await backups.getByRole("button", { name: "Remove D:\\Existing-backup", exact: true }).click();
   await expect(backups.getByTitle("Pending removal", { exact: true })).toBeVisible();
   const undo = backups.getByRole("button", { name: "Undo removal of D:\\Existing-backup" });
+  const edit = page.getByRole("button", { name: "Edit primary folder", exact: true });
+  await expect(undo).toHaveAttribute("title", "Undo removal of D:\\Existing-backup");
+  await expect(undo).toHaveClass((await edit.getAttribute("class")) ?? "");
+  await expect(undo).toHaveText("");
+  await expect(undo.locator("svg")).toBeVisible();
+  for (const width of [375, 768, 1280, 1920]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await undo.scrollIntoViewIfNeeded();
+    await expect(undo).toBeInViewport({ ratio: 1 });
+    const undoSize = (await undo.boundingBox())!;
+    const editSize = (await edit.boundingBox())!;
+    expect(undoSize.width).toBe(editSize.width);
+    expect(undoSize.height).toBe(editSize.height);
+    await page.screenshot({ path: test.info().outputPath(`backup-undo-${width}.png`) });
+  }
   const removalBox = (await backups.getByTitle("Pending removal", { exact: true }).boundingBox())!;
   const undoBox = (await undo.boundingBox())!;
   expect(undoBox.x).toBeGreaterThanOrEqual(removalBox.x + removalBox.width);
@@ -240,7 +278,7 @@ test("primary and backup changes share one validated draft and one Save", async 
   expect(state.saved?.backup_ids).not.toContain(9001);
   expect(state.inspections.every((draft) => draft.primary_path === "D:\\New-primary")).toBe(true);
   await expect(save).toBeDisabled();
-  await expect(page.getByRole("button", { name: "Cancel changes", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Close", exact: true })).toBeEnabled();
   await expect(page.getByRole("button", { name: /Restart and apply/ })).toHaveCount(0);
   await page.reload();
   await expect(page.getByText("D:\\New-primary", { exact: true })).toBeVisible();
@@ -265,11 +303,40 @@ test("primary and backup changes share one validated draft and one Save", async 
   state.runtimeReady = true;
   state.scans = [{ location_id: 9002, state: "failed", last_error: "The folder is offline." }];
   await page.clock.runFor(3000);
-  await expect(page.getByText("Library folders updated", { exact: true })).toBeVisible();
+  await expect(page.getByText("Library folders updated", { exact: true })).toHaveCount(0);
   await expect(backups.getByTitle("Scan needs attention", { exact: true })).toBeVisible();
   await expect(backups.getByText("The folder is offline.", { exact: true })).toHaveCount(0);
   await expect(footer.getByText("Save waits for unfinished work", { exact: false })).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "View Library scans" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "View Library scans" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("button", { name: /Open notifications/ }).click();
+  const notifications = page.getByRole("complementary", { name: "Notifications" });
+  await expect(notifications.getByText("Library folders updated", { exact: true })).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: /Open notifications/ }).click();
+  await expect(notifications.getByText("Library folders updated", { exact: true })).toBeVisible();
+  state.failNotifications = true;
+  await page.clock.runFor(16000);
+  await expect(notifications.getByText("Updates are unavailable.", { exact: true })).toBeVisible();
+  await expect(notifications.getByText("Library folders updated", { exact: true })).toHaveCount(0);
+});
+
+test("folder notifications page through retained updates", async ({ page }) => {
+  const state = await fixture(page);
+  state.notificationUpdates = Array.from({ length: 21 }, (_, index) => ({
+    id: 21 - index,
+    completed_at: 1700000000 + index,
+  }));
+  await page.goto("/");
+  await page.getByRole("button", { name: /Open notifications/ }).click();
+  const notifications = page.getByRole("complementary", { name: "Notifications" });
+  const entries = notifications.getByText("Library folders updated", { exact: true });
+  await expect(entries).toHaveCount(20);
+  await notifications.getByRole("button", { name: "Next page" }).click();
+  await expect(entries).toHaveCount(1);
+  await expect(notifications.getByRole("button", { name: "Next page" })).toBeDisabled();
+  await notifications.getByRole("button", { name: "Previous page" }).click();
+  await expect(entries).toHaveCount(20);
 });
 
 test("reopening Settings after an unrelated configuration change keeps folders editable", async ({
@@ -347,9 +414,28 @@ test("reverting the primary and removing unsaved backups returns to the saved se
   expect(state.saves).toHaveLength(0);
 });
 
-test("Cancel changes restores the saved folders and clears draft approval and errors", async ({
-  page,
-}) => {
+test("Close dismisses each settings section when no changes were made", async ({ page }) => {
+  await fixture(page);
+  for (const section of [
+    "general",
+    "music_roots",
+    "music_output",
+    "music_acquisition",
+    "music_artist_photos",
+  ]) {
+    await page.goto(`/#/settings?section=${section}`);
+    const dialog = page.getByRole("dialog", { name: "System Settings" });
+    const close = dialog
+      .getByRole("group", { name: "Settings save actions" })
+      .getByRole("button", { name: "Close", exact: true });
+    await expect(close).toBeEnabled();
+    await close.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page).toHaveURL(/#\/$/);
+  }
+});
+
+test("Close dismisses settings and discards unsaved folder changes", async ({ page }) => {
   const state = await fixture(page);
   state.separation = [
     {
@@ -361,8 +447,8 @@ test("Cancel changes restores the saved folders and clears draft approval and er
   await page.goto("/#/settings?section=music_roots");
   const primary = page.getByRole("region", { name: "Primary library", exact: true });
   const savedPrimary = await primary.locator(".library-primary-path > p").innerText();
-  const cancel = page.getByRole("button", { name: "Cancel changes", exact: true });
-  await expect(cancel).toBeDisabled();
+  const close = page.getByRole("button", { name: "Close", exact: true });
+  await expect(close).toBeEnabled();
   await primary.getByRole("button", { name: "Edit primary folder", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Change primary folder" });
   await dialog.getByLabel("Location").fill("D:\\New-primary");
@@ -380,7 +466,10 @@ test("Cancel changes restores the saved folders and clears draft approval and er
   ).toBeVisible();
   await confirm.check();
   const inspections = state.inspections.length;
-  await cancel.click();
+  await close.click();
+  await expect(page.getByRole("dialog", { name: "System Settings" })).toHaveCount(0);
+  expect(state.saves).toHaveLength(0);
+  await page.goto("/#/settings?section=music_roots");
   await expect(primary.locator(".library-primary-path > p")).toHaveText(savedPrimary);
   await expect(primary.getByText("Active", { exact: true })).toHaveClass(/badge/);
   await expect(page.getByText("D:\\New-backup", { exact: true })).toHaveCount(0);
@@ -390,7 +479,7 @@ test("Cancel changes restores the saved folders and clears draft approval and er
   ).toHaveCount(0);
   await expect(confirm).toHaveCount(0);
   await expect(page.getByText("Save waits for unfinished work", { exact: false })).toHaveCount(0);
-  await expect(cancel).toBeDisabled();
+  await expect(close).toBeEnabled();
   await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
   expect(state.inspections).toHaveLength(inspections);
   expect(state.saves).toHaveLength(0);
@@ -478,7 +567,7 @@ test("unknown Save retries keep the exact request ID and reviewed draft", async 
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText("Save is not confirmed.", { exact: false })).toBeVisible();
   await expect(page.getByRole("button", { name: "Add backup", exact: true })).toBeDisabled();
-  await expect(page.getByRole("button", { name: "Cancel changes", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Close", exact: true })).toBeEnabled();
   state.loseResponse = false;
   await page.getByRole("button", { name: "Retry Save", exact: true }).click();
   await expect(page.getByText("Folder changes saved, waiting", { exact: true })).toBeVisible();
@@ -496,6 +585,17 @@ test("folder controls and both dialog layouts fit the supported widths", async (
   const backups = page.getByRole("region", { name: "Backup libraries", exact: true });
   for (const width of [375, 768, 1280, 1920]) {
     await page.setViewportSize({ width, height: 1000 });
+    const sectionHeader = page
+      .getByRole("heading", { name: "Libraries", exact: true })
+      .locator("..");
+    const primaryHeader = primary.locator(".subcard-header");
+    const backupHeader = backups.locator(".subcard-header");
+    expect((await backupHeader.boundingBox())!.height).toBeCloseTo(
+      (await primaryHeader.boundingBox())!.height,
+    );
+    expect((await backupHeader.boundingBox())!.height).toBeLessThan(
+      (await sectionHeader.boundingBox())!.height,
+    );
     const edit = primary.getByRole("button", { name: "Edit primary folder", exact: true });
     await edit.scrollIntoViewIfNeeded();
     await expect(edit).toHaveAttribute("title", "Edit primary folder");
@@ -533,26 +633,37 @@ test("folder controls and both dialog layouts fit the supported widths", async (
       );
     }
     const addBackup = backups.getByRole("button", { name: "Add backup", exact: true });
-    await expect(addBackup.locator("..")).toHaveCSS("border-top-style", "solid");
-    const actionsBox = (await addBackup.locator("..").boundingBox())!;
+    await expect(
+      backupHeader.getByRole("button", { name: "Add backup", exact: true }),
+    ).toBeVisible();
+    await expect(addBackup).toHaveAttribute("title", "Add backup");
+    await expect(addBackup.locator("svg")).toBeVisible();
+    await expect(addBackup).toHaveText("");
+    const headerBox = (await backupHeader.boundingBox())!;
     const addBox = (await addBackup.boundingBox())!;
-    expect(Math.abs(actionsBox.x + actionsBox.width - 12 - addBox.x - addBox.width)).toBeLessThan(
-      2,
-    );
+    expect(addBox.height).toBe(28);
+    expect(addBox.width).toBe(28);
+    expect(Math.abs(headerBox.x + headerBox.width - 12 - addBox.x - addBox.width)).toBeLessThan(2);
+    expect(
+      Math.abs(headerBox.y + headerBox.height / 2 - addBox.y - addBox.height / 2),
+    ).toBeLessThan(2);
     await page.screenshot({ path: test.info().outputPath(`folder-layout-${width}.png`) });
     const footer = page.getByRole("group", { name: "Settings save actions" });
-    for (const label of ["Cancel changes", "Save"]) {
+    for (const label of ["Close", "Save"]) {
       const action = footer.getByRole("button", { name: label, exact: true });
       await expect(action).toBeInViewport({ ratio: 1 });
+      await expect(action).toHaveAttribute("data-width", "medium");
+      await expect(action.locator(".button-icon svg")).toBeVisible();
     }
     if (width >= 768) {
-      const cancelBox = (await footer
-        .getByRole("button", { name: "Cancel changes", exact: true })
+      const closeBox = (await footer
+        .getByRole("button", { name: "Close", exact: true })
         .boundingBox())!;
       const saveBox = (await footer
         .getByRole("button", { name: "Save", exact: true })
         .boundingBox())!;
-      expect(Math.abs(cancelBox.y - saveBox.y)).toBeLessThan(2);
+      expect(Math.abs(closeBox.y - saveBox.y)).toBeLessThan(2);
+      expect(closeBox.width).toBeCloseTo(saveBox.width);
     }
     for (const isPrimary of [true, false]) {
       const opener = isPrimary
@@ -570,7 +681,25 @@ test("folder controls and both dialog layouts fit the supported widths", async (
         name: isPrimary ? "Update" : "Add",
         exact: true,
       });
+      await expect(dialog.locator(".dialog-title")).toHaveCSS(
+        "background-image",
+        await page
+          .locator(".settings-title")
+          .evaluate((element) => getComputedStyle(element).backgroundImage),
+      );
+      await expect(dialog.locator(".dialog-footer")).toHaveCSS(
+        "background-image",
+        await page
+          .locator(".settings-save-footer")
+          .evaluate((element) => getComputedStyle(element).backgroundImage),
+      );
+      await expect(cancel).toHaveAttribute("data-width", "medium");
+      await expect(submit).toHaveAttribute("data-width", "medium");
+      await expect(cancel.locator(".button-icon svg")).toBeVisible();
+      await expect(submit.locator(".button-icon svg")).toBeVisible();
+      expect((await cancel.boundingBox())!.width).toBeCloseTo((await submit.boundingBox())!.width);
       await expect(input).toBeFocused();
+      await expect(input).toHaveAccessibleDescription(/For SMB or NFS, enter a host path such as/);
       await expect(dialog).toHaveAccessibleDescription(
         /Enter a folder path on the application host/,
       );
@@ -588,10 +717,17 @@ test("folder controls and both dialog layouts fit the supported widths", async (
       }
       const instructionBox = (await dialog.locator(".dialog-heading p").boundingBox())!;
       const inputBox = (await input.boundingBox())!;
+      const noteBox = (await dialog.locator(".text-field-note").boundingBox())!;
       const browseBox = (await browse.boundingBox())!;
+      const contentBox = (await dialog.locator(".dialog-content").boundingBox())!;
+      const footerBox = (await dialog.locator(".dialog-footer").boundingBox())!;
+      expect(Math.abs(contentBox.y + contentBox.height - footerBox.y)).toBeLessThan(2);
       expect(instructionBox.y + instructionBox.height).toBeLessThan(inputBox.y);
       expect(Math.abs(inputBox.y - browseBox.y)).toBeLessThan(2);
       expect(browseBox.x).toBeGreaterThan(inputBox.x);
+      expect(noteBox.x).toBeCloseTo(inputBox.x);
+      expect(noteBox.width).toBeCloseTo(inputBox.width);
+      expect(noteBox.y).toBeGreaterThanOrEqual(inputBox.y + inputBox.height);
       await expect(cancel.locator("..")).toHaveClass("dialog-footer");
       await page.screenshot({
         path: test.info().outputPath(`${isPrimary ? "primary" : "backup"}-dialog-${width}.png`),
@@ -746,7 +882,7 @@ test("a completed automatic request keeps its error separate from current covera
   await page.goto("/#/settings?section=music_roots");
   await expect(page.getByTitle("Scan needs attention", { exact: true })).toBeVisible();
   await expect(page.getByText("The automatic scan stopped.", { exact: true })).toHaveCount(0);
-  await page.getByRole("link", { name: "View Library scans" }).click();
+  await page.getByRole("link", { name: "Open Library scans" }).click();
   await expect(page.getByText("Automatic scan: Needs attention", { exact: true })).toBeVisible();
   await expect(page.getByText("The automatic scan stopped.", { exact: true })).toBeVisible();
   await expect(page.getByText("Scan in progress", { exact: true })).toBeVisible();

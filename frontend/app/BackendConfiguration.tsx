@@ -67,11 +67,13 @@ export function BackendConfiguration({
   output,
   roots,
   onRefreshRelated,
+  onDismiss,
   relatedLoading = false,
 }: {
   output?: ReactNode;
   roots?: ReactNode;
   onRefreshRelated?: () => void;
+  onDismiss?: (() => void) | undefined;
   relatedLoading?: boolean;
 }) {
   const resource = useResource(
@@ -95,7 +97,10 @@ export function BackendConfiguration({
           "general");
   });
   const content = useRef<HTMLDivElement>(null);
-  const [saveTarget, setSaveTarget] = useState<HTMLDivElement | null>(null);
+  const [saveFooter, setSaveFooter] = useState<HTMLDivElement | null>(null);
+  const [saveActions, setSaveActions] = useState<HTMLDivElement | null>(null);
+  const saveTarget =
+    saveFooter && saveActions ? { footer: saveFooter, actions: saveActions } : null;
   const [accountRefresh, setAccountRefresh] = useState(0);
   useEffect(() => {
     content.current?.scrollTo(0, 0);
@@ -257,11 +262,24 @@ export function BackendConfiguration({
             </div>
           </SettingsSaveTarget.Provider>
           <div
-            ref={setSaveTarget}
+            ref={setSaveFooter}
             className="settings-save-footer"
             role="group"
             aria-label="Settings save actions"
-          />
+          >
+            <div className="settings-save-actions" ref={setSaveActions}>
+              {onDismiss && (
+                <Button
+                  variant="secondary"
+                  width="medium"
+                  icon={<Icon name="close" />}
+                  onClick={onDismiss}
+                >
+                  Close
+                </Button>
+              )}
+            </div>
+          </div>
         </div>
       </div>
     </RefreshContext.Provider>

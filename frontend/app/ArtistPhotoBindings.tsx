@@ -213,6 +213,7 @@ export function ArtistPhotoBindings({
               )}
             </SettingsRow>
             <SettingsSaveButton
+              width="large"
               busy={command.busy}
               disabled={
                 readOnly ||

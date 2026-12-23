@@ -711,6 +711,7 @@ impl Fixture {
             }
             ("GET", "/api/library/setup") => return json_response(self.store.library_setup()?),
             ("GET", "/api/library/backups/changes") => return json_response(json!(null)),
+            ("GET", "/api/library/backups/notifications") => return json_response(json!([])),
             ("GET", "/api/system/soulseek-account") => {
                 return json_response(
                     domus::infrastructure::server::configuration::SoulseekAccountStatus {

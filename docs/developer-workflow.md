@@ -506,11 +506,13 @@ copies native database bindings or approves writes to an existing library.
 Open **System settings > Library folders**. Select the **Edit primary folder**
 icon beside the primary path or **Add backup** below the backup table. Both actions open the same
 location dialog. A first primary and backups can be saved in the same draft.
-Select **Browse…** to choose a local drive and navigate directories.
-You can also enter an existing absolute folder path on the application host.
+Select **Browse…** to open the current folder and navigate directories.
+If the path is blank, the picker opens the first available root. On Windows,
+use the drive selector to change drives. You can also enter an existing
+absolute folder path on the application host in the location dialog.
 The dialog reads through Rust, not through a browser-local file picker. It
-blocks links, reparse points and known private application storage. **Use this
-folder** only fills the path; it does not approve or register the folder.
+blocks links, reparse points and known private application storage. **Select**
+only fills the path; it does not approve or register the folder.
 Directory pages scan at most 128 entries. The dialog holds at most 2048 displayed
 folders. Enter a more specific path when that limit is reached. Closing the
 dialog releases its continuation. Listings expire after three minutes and are
@@ -522,8 +524,9 @@ check this dialog with generated browser fixtures. On Linux, use
 `cargo task browser folder-picker.spec.ts`. The browser task forwards selectors
 to Playwright and keeps the private fixture asset setup.
 
-For Windows SMB, enter a UNC path such as `\\server\Music`. For Linux SMB or
-NFS, enter a mounted path such as `/mnt/music`. The account that runs the Rust
+For Windows SMB, enter a UNC path such as `\\server\Music` in the location
+dialog. For Linux SMB or NFS, enter a mounted path such as `/mnt/music` there.
+The account that runs the Rust
 API must have read access. If opening a share fails, check the exact path,
 host connectivity and that account's access. The picker does not discover
 shares, save SMB/NFS credentials or mount shares. A successful browse does
@@ -545,7 +548,7 @@ Repeat to add several folders. **Remove** marks a configured backup for removal;
 from the draft. Confirm any exact storage relationships that Domus cannot verify.
 Known overlaps and duplicates always fail.
 
-Select **Cancel changes** to discard an unsaved draft and restore the saved folders.
+Select **Cancel** to discard an unsaved draft and restore the saved folders.
 This action does not change saved activation or uncertain Save recovery.
 Select the footer **Save** once for all primary and backup changes. The native supervisor
 observes this durable approval even when the browser closes. It waits for
@@ -588,7 +591,7 @@ register an eligible folder that the operator already selected on the host.
 
 Open **System settings > Acquisition**. The account form shows the saved username
 and a fixed mask when a password is configured. The mask is not the stored password.
-Leave Password untouched to retain it, or enter a replacement. **Save account**
+Leave Password untouched to retain it, or enter a replacement. **Save**
 stores the account immediately and leaves both fields visible. There is no
 separate apply or restart action. New clients resolve current saved settings at
 construction. Existing clients pin their immutable credential file for ongoing
