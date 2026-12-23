@@ -3198,6 +3198,7 @@ fieldset:disabled .switch {
   font-size: var(--fs-body);
 }
 .subcard-header .button {
+  height: var(--header-icon-size);
   min-height: var(--header-icon-size);
   padding-block: 0;
   flex-shrink: 0;
