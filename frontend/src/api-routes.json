@@ -171,6 +171,7 @@
       "domain": "sources"
     },
     { "method": "POST", "path": "/api/source-candidates/{id}/approve", "domain": "sources" },
+    { "method": "GET", "path": "/api/library/backups/notifications", "domain": "library" },
     { "method": "GET", "path": "/api/library/backups/changes", "domain": "library" },
     { "method": "POST", "path": "/api/library/backups/changes", "domain": "library" },
     { "method": "GET", "path": "/api/library/backups/changes/{id}", "domain": "library" },

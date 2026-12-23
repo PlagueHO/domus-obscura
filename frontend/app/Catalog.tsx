@@ -25,6 +25,7 @@ import {
   EmptyState,
   HeaderCard,
   HeaderIconAction,
+  InsetSubcard,
   LoadingState,
   Pager,
   SettingsRow,
@@ -585,6 +586,7 @@ export function Settings({
       </div>
       <BackendConfiguration
         onRefreshRelated={onReload}
+        onDismiss={onDismiss}
         relatedLoading={loading}
         output={
           <ConfigurationCard title="Music files">
@@ -799,8 +801,7 @@ function SystemOutputForm({
               trying again.
             </p>
           )}
-          <fieldset className="audio-profile-options" disabled={saving}>
-            <legend>Accepted audio profiles</legend>
+          <InsetSubcard title="Accepted audio profiles" as="fieldset" disabled={saving}>
             <p>Select every profile the shared library accepts.</p>
             {settings.audio_profiles.map((choice) => (
               <SettingsRow key={choice.profile} label={choice.label}>
@@ -824,7 +825,7 @@ function SystemOutputForm({
               MP3 VBR requires actual bitrate variation. It has no preset or average-bitrate target.
               FLAC is lossless and has no fixed bitrate. M4A is not supported.
             </p>
-          </fieldset>
+          </InsetSubcard>
         </div>
       </Subcard>
       <Subcard title="Preferred profile and artwork">
@@ -935,7 +936,7 @@ function SystemOutputForm({
         disabled={saving || !dirty || !validAudio}
         busy={command.busy}
       >
-        Save output settings
+        Save
       </SettingsSaveButton>
     </form>
   );

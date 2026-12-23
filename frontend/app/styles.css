@@ -41,7 +41,7 @@
   width: min(720px, calc(100vw - 32px));
   max-height: calc(100dvh - 48px);
   overflow: auto;
-  padding: 28px;
+  padding: 0;
   color: var(--text);
   background: var(--surface);
   border: 1px solid var(--line);
@@ -51,11 +51,7 @@
 .folder-picker::backdrop {
   background: #06050dcc;
 }
-.folder-picker-input > label {
-  margin-top: 14px;
-}
-.folder-picker form,
-.folder-picker-location {
+.folder-picker form {
   display: grid;
   gap: 14px;
   margin-block: 20px;
@@ -70,9 +66,6 @@
   overflow: auto;
   padding: 6px;
   margin-bottom: 14px;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 10px;
 }
 .folder-picker-item {
   display: flex;
@@ -748,21 +741,26 @@ small {
 .settings-dialog::backdrop {
   background: rgb(0 0 0 / 55%);
 }
-.settings-title {
+.settings-title,
+.dialog-title {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  margin-inline: calc(-1 * var(--space-4));
   padding: var(--space-2) var(--space-4);
   border-bottom: 1px solid var(--line);
   background: linear-gradient(180deg, var(--card-edge-tint), transparent);
 }
+.settings-title {
+  margin-inline: calc(-1 * var(--space-4));
+}
 .settings-title h1,
-.settings-intro p {
+.settings-intro p,
+.dialog-title h2 {
   margin: 0;
 }
-.settings-title h1 {
+.settings-title h1,
+.dialog-title h2 {
   font-family: inherit;
   font-size: var(--fs-heading);
   font-weight: 600;
@@ -843,7 +841,8 @@ small {
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
 }
-.settings-save-footer {
+.settings-save-footer,
+.dialog-footer {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -855,6 +854,7 @@ small {
 }
 .settings-save-note {
   flex: 1 1 16rem;
+  order: -1;
   margin: 0;
   color: var(--muted);
 }
@@ -867,7 +867,7 @@ small {
 .settings-save-actions > .button {
   flex-shrink: 0;
 }
-.settings-save-footer:empty {
+.settings-save-footer:not(:has(.button, .settings-save-note)) {
   display: none;
 }
 .configuration-section.design-card {
@@ -1189,8 +1189,8 @@ select:disabled {
   color: var(--muted);
 }
 .header-icon-action {
-  width: 28px;
-  min-height: 28px;
+  width: var(--header-icon-size);
+  min-height: var(--header-icon-size);
   border: 1px solid var(--line);
   background: var(--elev);
 }
@@ -2302,6 +2302,7 @@ footer {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
+  min-height: var(--card-header-height);
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
   background: linear-gradient(180deg, var(--card-edge-tint), transparent);
@@ -2949,7 +2950,7 @@ fieldset:disabled .switch {
     content: none;
   }
 }
-.audio-profile-options > [data-slot="settings-row"] {
+.inset-subcard > [data-slot="settings-row"] {
   grid-template-columns: minmax(0, 1fr) auto;
   min-height: 24px;
   padding-block: 0;
@@ -3029,6 +3030,22 @@ fieldset:disabled .switch {
   flex: 1;
   min-width: 0;
 }
+.path-field:has(> .text-field) {
+  align-items: flex-start;
+}
+.path-field > .text-field {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+.text-field input {
+  width: 100%;
+}
+.text-field-note {
+  max-width: none;
+  margin: var(--space-1) 0 0;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-meta);
+}
 .library-primary-selection,
 .library-folder-actions,
 .library-folder-confirmation {
@@ -3045,7 +3062,8 @@ fieldset:disabled .switch {
   min-width: 0;
   margin: 0;
 }
-.library-primary-actions {
+.library-primary-actions,
+.subcard-actions {
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -3095,39 +3113,27 @@ fieldset:disabled .switch {
 .library-backup-table td:last-child > .header-icon-action {
   margin-inline-start: auto;
 }
-.library-backup-table td:last-child .button {
-  min-width: 0;
-  width: auto;
-  padding-inline: var(--space-1);
-}
 .library-primary-selection p {
   margin: 0 0 var(--space-2);
 }
-.dialog-heading {
-  display: grid;
-  gap: var(--space-2);
-}
-.dialog-heading h2,
 .dialog-heading p {
+  max-width: none;
   margin: 0;
-}
-.dialog-heading h2 {
-  font-family: inherit;
-  font-size: var(--fs-heading);
-}
-.dialog-heading p {
+  padding: var(--space-3) var(--space-4) 0;
   color: var(--muted);
+}
+.dialog-content {
+  padding: var(--space-3) var(--space-4) var(--space-4);
+}
+.folder-picker form.dialog-form {
+  display: block;
+  margin: 0;
 }
 .dialog-footer {
   position: sticky;
   bottom: 0;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--space-2);
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--line);
-  background: var(--surface);
+  margin: 0;
+  background-color: var(--surface);
 }
 .library-folder-dialog .path-field {
   flex-wrap: wrap;
@@ -3147,6 +3153,28 @@ fieldset:disabled .switch {
   display: grid;
   gap: var(--space-3);
 }
+.inset-subcard {
+  position: relative;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: var(--space-2) var(--space-4);
+  margin: var(--space-3) 0;
+}
+.inset-subcard > legend,
+.inset-subcard > h3 {
+  padding: 0 var(--space-1);
+}
+.inset-subcard > h3 {
+  position: absolute;
+  top: 0;
+  left: var(--space-4);
+  transform: translateY(-50%);
+  margin: 0;
+  background: var(--surface);
+  font-size: inherit;
+  font-weight: normal;
+}
 .subcard {
   min-width: 0;
   border: 1px solid var(--line);
@@ -3156,6 +3184,7 @@ fieldset:disabled .switch {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  min-height: calc(var(--header-icon-size) + var(--space-1) + 1px);
   gap: var(--space-3);
   padding: calc(var(--space-1) / 2) var(--space-3);
   border-bottom: 1px solid var(--line);
@@ -3168,8 +3197,9 @@ fieldset:disabled .switch {
   overflow-wrap: anywhere;
   font-size: var(--fs-body);
 }
-.subcard-header .button[data-width] {
-  align-self: stretch;
+.subcard-header .button {
+  min-height: var(--header-icon-size);
+  padding-block: 0;
   flex-shrink: 0;
 }
 p.subcard-note,
@@ -3219,6 +3249,8 @@ p.subcard-note,
  */
 :root {
   --fs-body: 13px;
+  --header-icon-size: 28px;
+  --card-header-height: calc(var(--header-icon-size) + 2 * var(--space-2) + 1px);
   --fs-meta: 12px;
   --fs-card-heading: 15px;
   --fs-heading: 20px;
@@ -3287,21 +3319,16 @@ td li {
 }
 
 .folder-picker {
-  padding: var(--space-4);
+  padding: 0;
 }
-.folder-picker form,
-.folder-picker-location {
+.folder-picker form {
   gap: var(--space-2);
   margin-block: var(--space-3);
-}
-.folder-picker-input > label {
-  margin-top: var(--space-2);
 }
 .folder-picker-list {
   gap: 0;
   padding: var(--space-1);
-  margin-bottom: var(--space-2);
-  border-radius: 8px;
+  margin: 0;
 }
 .folder-picker-item {
   gap: var(--space-2);
@@ -3324,7 +3351,7 @@ td li {
 .folder-picker-item strong {
   font-weight: 500;
 }
-.folder-picker button,
+.folder-picker button:not(.header-icon-action):not(.subcard-header .button),
 .folder-picker select,
 .folder-picker input {
   min-height: 36px;

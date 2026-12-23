@@ -5,7 +5,16 @@ import type { HostFolderEntry } from "../src/generated/HostFolderEntry";
 import type { HostFolderPage } from "../src/generated/HostFolderPage";
 import { request } from "./api";
 import { useCommand, useResource } from "./hooks";
-import { Alert, Button, DialogFooter, DialogHeader } from "./components/ui";
+import {
+  Alert,
+  Button,
+  DialogFooter,
+  DialogHeader,
+  HeaderIconAction,
+  InsetSubcard,
+  Subcard,
+} from "./components/ui";
+import { Icon } from "./components/Media";
 
 const maximumEntries = 2048;
 
@@ -97,16 +106,34 @@ export function FolderPicker({
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [path, setPath] = useState(initialPath);
+  const [path, setPath] = useState(initialPath.trim());
   const [page, setPage] = useState<HostFolderPage>();
   const [generation, setGeneration] = useState(0);
   const cursor = useRef<string | null>(null);
+  const lastPage = useRef<HostFolderPage>(undefined);
   const mounted = useRef(false);
   const command = useCommand();
   const roots = useResource(
     (signal) => request<string[]>("/api/system/folders/roots", { signal }),
     "host-folder-roots",
   );
+  const windows = !roots.loading && !roots.error && roots.data && roots.data[0] !== "/";
+  const drive = path.match(/^(?:\\\\\?\\)?([a-z]):[\\/]/i)?.[1]?.toUpperCase();
+  const currentDrive = drive ? `${drive}:\\` : "";
+  const listedDrive = roots.data?.find((root) => root.toUpperCase() === currentDrive);
+  const previousFolder =
+    lastPage.current?.path === path ? lastPage.current.parent_path : lastPage.current?.path;
+  const startingFolder = currentDrive || roots.data?.[0];
+  const atStartingFolder = currentDrive
+    ? /^(?:\\\\\?\\)?[a-z]:[\\/]$/i.test(path)
+    : path === startingFolder;
+  const recoveryFolder = previousFolder || (!atStartingFolder ? startingFolder : undefined);
+  const parentFolder = page?.parent_path ?? (command.error ? recoveryFolder : undefined);
+  const parentLabel = page
+    ? "Parent folder"
+    : previousFolder
+      ? "Return to previous folder"
+      : "Open starting folder";
 
   const release = async () => {
     const current = cursor.current;
@@ -126,6 +153,7 @@ export function FolderPicker({
       return;
     }
     setPath(result.path);
+    lastPage.current = result;
     setPage(result);
     setGeneration((value) => value + 1);
   };
@@ -135,6 +163,7 @@ export function FolderPicker({
     const modal = dialog.current;
     mounted.current = true;
     modal?.showModal();
+    if (initialPath.trim()) void command.run(() => browse(initialPath.trim()));
     return () => {
       mounted.current = false;
       modal?.close();
@@ -144,6 +173,12 @@ export function FolderPicker({
       );
     };
   }, []);
+
+  useEffect(() => {
+    const firstRoot = roots.data?.[0];
+    if (!path && !roots.loading && !roots.error && firstRoot)
+      void command.run(() => browse(firstRoot));
+  }, [path, roots.data, roots.error, roots.loading]);
 
   const close = () =>
     void command.run(async () => {
@@ -172,133 +207,135 @@ export function FolderPicker({
         Browse folders on the application host, not on this browser's computer. Selection does not
         register a library or change media.
       </DialogHeader>
-      <details open={!page} className="folder-picker-input">
-        <summary>Local drives and network shares</summary>
-        <label>
-          Host drive
-          <select
-            value=""
-            disabled={command.busy || roots.loading || Boolean(roots.error)}
-            onChange={(event) => {
-              const drive = event.target.value;
-              if (drive) void command.run(() => browse(drive));
-            }}
-          >
-            <option value="">Choose a local drive</option>
-            {!roots.loading &&
-              !roots.error &&
-              roots.data?.map((drive) => (
-                <option key={drive} value={drive}>
-                  {drive}
+      <div className="dialog-content">
+        {windows && (
+          <label className="folder-picker-drive">
+            Drive
+            <select
+              value={listedDrive ?? currentDrive}
+              disabled={command.busy || roots.loading}
+              onChange={(event) => {
+                if (event.target.value) void command.run(() => browse(event.target.value));
+              }}
+            >
+              {!currentDrive && (
+                <option value="">{path ? "Network share" : "Choose a drive"}</option>
+              )}
+              {currentDrive && !listedDrive && <option value={currentDrive}>{drive}:</option>}
+              {roots.data?.map((root) => (
+                <option key={root} value={root}>
+                  {root.slice(0, 2)}
                 </option>
               ))}
-          </select>
-        </label>
-        <Alert error={roots.error} />
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            void command.run(() => browse(path));
-          }}
-        >
-          <label>
-            Host folder path
-            <input
-              value={path}
-              required
-              maxLength={4096}
-              disabled={command.busy}
-              aria-describedby="folder-picker-path-help"
-              onChange={(event) => {
-                setPath(event.target.value);
-                setPage(undefined);
-              }}
-            />
+            </select>
           </label>
-          <Button type="submit" variant="secondary" disabled={command.busy || !path}>
-            Open folder
-          </Button>
-        </form>
-        <p id="folder-picker-path-help" className="muted">
-          For Windows SMB, enter a share path such as <code>\\server\Music</code>. For Linux SMB or
-          NFS, enter the mounted path, such as <code>/mnt/music</code>. The application account must
-          have read access.
-        </p>
-      </details>
-      <Alert error={command.error} />
-      {command.busy && <p role="status">Checking host folders…</p>}
-      {page && !command.error && (
-        <>
-          <div className="folder-picker-location">
-            <strong className="library-folder-path">{page.path}</strong>
-            <div className="actions">
-              <Button
-                variant="secondary"
-                disabled={command.busy || !page.parent_path}
-                onClick={() => {
-                  const parent = page.parent_path;
-                  if (parent) void command.run(() => browse(parent));
-                }}
-              >
-                Parent folder
+        )}
+        <div className="subcard-stack">
+          <InsetSubcard title="Current folder">
+            <strong className="library-folder-path">{path || "Choose a folder"}</strong>
+          </InsetSubcard>
+          <Subcard
+            title="Folders"
+            actions={
+              <div className="subcard-actions">
+                <HeaderIconAction
+                  label={parentLabel}
+                  disabled={command.busy || !parentFolder}
+                  onClick={() => {
+                    if (parentFolder) void command.run(() => browse(parentFolder));
+                  }}
+                >
+                  <Icon name="folder-up" />
+                </HeaderIconAction>
+                <HeaderIconAction
+                  label="Refresh folder"
+                  disabled={command.busy || !path}
+                  onClick={() => void command.run(() => browse(path))}
+                >
+                  <Icon name="refresh" />
+                </HeaderIconAction>
+              </div>
+            }
+          >
+            <Alert error={command.error} />
+            <Alert error={roots.error} />
+            {Boolean(roots.error) && (
+              <Button variant="secondary" onClick={roots.refresh}>
+                Retry starting folders
               </Button>
-              <Button
-                variant="secondary"
-                disabled={command.busy}
-                onClick={() => void command.run(() => browse(page.path))}
-              >
-                Reload folder
-              </Button>
-            </div>
-          </div>
-          {page.entries.length ? (
-            <FolderList
-              key={generation}
-              page={page}
-              disabled={command.busy}
-              onOpen={(folder) => void command.run(() => browse(folder.path, folder.identity))}
-            />
-          ) : (
-            <p>No selectable folders in this page.</p>
-          )}
-          {page.next_cursor && (
-            <Button
-              variant="secondary"
-              disabled={command.busy || page.entries.length > maximumEntries - 128}
-              onClick={() =>
-                void command.run(async () => {
-                  setPage(undefined);
-                  const more = await request<HostFolderPage>("/api/system/folders/browse", {
-                    body: {
-                      path: page.path,
-                      expected_identity: page.identity,
-                      cursor: page.next_cursor,
-                    },
-                  });
-                  cursor.current = more.next_cursor;
-                  if (!mounted.current) {
-                    await release();
-                    return;
-                  }
-                  setPage({ ...more, entries: [...page.entries, ...more.entries] });
-                  setGeneration((value) => value + 1);
-                })
-              }
-            >
-              Load more folders
-            </Button>
-          )}
-          {page.next_cursor && page.entries.length > maximumEntries - 128 && (
-            <p role="status">The list limit is reached. Enter a child folder path to continue.</p>
-          )}
-        </>
-      )}
+            )}
+            {(command.busy || (!path && roots.loading)) && <p role="status">Loading folders…</p>}
+            {!path && !roots.loading && !roots.error && !roots.data?.length && (
+              <p className="subcard-note">No starting folders are available.</p>
+            )}
+            {page && !command.error && (
+              <>
+                {page.entries.length ? (
+                  <FolderList
+                    key={generation}
+                    page={page}
+                    disabled={command.busy}
+                    onOpen={(folder) =>
+                      void command.run(() => browse(folder.path, folder.identity))
+                    }
+                  />
+                ) : (
+                  <p className="subcard-note">No selectable folders in this page.</p>
+                )}
+                {page.next_cursor && (
+                  <div className="library-folder-actions">
+                    <Button
+                      variant="secondary"
+                      disabled={command.busy || page.entries.length > maximumEntries - 128}
+                      onClick={() =>
+                        void command.run(async () => {
+                          setPage(undefined);
+                          const more = await request<HostFolderPage>("/api/system/folders/browse", {
+                            body: {
+                              path: page.path,
+                              expected_identity: page.identity,
+                              cursor: page.next_cursor,
+                            },
+                          });
+                          cursor.current = more.next_cursor;
+                          if (!mounted.current) {
+                            await release();
+                            return;
+                          }
+                          setPage({ ...more, entries: [...page.entries, ...more.entries] });
+                          setGeneration((value) => value + 1);
+                        })
+                      }
+                    >
+                      Load more folders
+                    </Button>
+                  </div>
+                )}
+                {page.next_cursor && page.entries.length > maximumEntries - 128 && (
+                  <p role="status" className="subcard-note">
+                    The list limit is reached. Return to the previous dialog and enter a more
+                    specific folder path.
+                  </p>
+                )}
+              </>
+            )}
+          </Subcard>
+        </div>
+      </div>
       <DialogFooter>
-        <Button variant="secondary" disabled={command.busy} onClick={close}>
+        <Button
+          variant="secondary"
+          width="medium"
+          icon={<Icon name="close" />}
+          disabled={command.busy}
+          onClick={close}
+        >
           Cancel
         </Button>
         {page && !command.error && (
           <Button
+            width="medium"
+            icon={<Icon name="check" />}
             disabled={command.busy}
             onClick={() =>
               void command.run(async () => {
@@ -313,7 +350,7 @@ export function FolderPicker({
               })
             }
           >
-            Use this folder
+            Select
           </Button>
         )}
       </DialogFooter>

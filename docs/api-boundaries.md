@@ -27,3 +27,7 @@ inventory entry is registered and that no method/path pair is duplicated.
 
 Explicit state transitions use `POST` subresources, such as `approve`, `retry`,
 `resume`, `cancel` and `continue`. `GET` resources are read-only.
+
+Library folder notifications read retained completed folder-change records.
+The current revision is omitted until the API and worker are confirmed ready.
+Results use bounded pages in descending change ID order.

@@ -18,7 +18,7 @@ function controls(page: Page) {
     password: form.getByLabel("Password", { exact: true }),
     save: page
       .getByRole("group", { name: "Settings save actions" })
-      .getByRole("button", { name: "Save account", exact: true }),
+      .getByRole("button", { name: "Save", exact: true }),
   };
 }
 

@@ -30,7 +30,7 @@ it("keeps passwords write-only and distinguishes storage from connection and cap
   expect(markup).toContain('type="password"');
   expect(markup).toContain('autoComplete="new-password"');
   expect(markup).not.toContain("It does not sign in or enable downloads.");
-  expect(markup).toContain("Save account");
+  expect(markup).toContain(">Save</button>");
   expect(markup).not.toContain("Restart and apply account");
 });
 

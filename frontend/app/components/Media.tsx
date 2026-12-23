@@ -24,9 +24,12 @@ export type IconName =
   | "bell"
   | "account"
   | "close"
+  | "check"
   | "refresh"
+  | "undo"
   | "agent"
   | "folder"
+  | "folder-up"
   | "edit"
   | "eye"
   | "warning"
@@ -49,8 +52,12 @@ export function Icon({ name }: { name: IconName }) {
     bell: "M5 17h14l-2-3V9a5 5 0 0 0-10 0v5l-2 3m5 3h4",
     account: "M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21v-3c0-5 16-5 16 0v3",
     close: "m6 6 12 12M6 18 18 6",
+    check: "m5 12 4 4L19 6",
     refresh: "M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7",
+    undo: "M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-2",
     folder: "M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6Z",
+    "folder-up":
+      "M12 10v6m-3-3 3-3 3 3M20 20H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h4l2 3h10a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2Z",
     plus: "M12 5v14M5 12h14",
     edit: "m16 3 5 5L8 21H3v-5L16 3Zm-3 3 5 5",
     eye: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Zm13 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0",

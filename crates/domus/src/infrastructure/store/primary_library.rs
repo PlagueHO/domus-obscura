@@ -4,6 +4,12 @@ use crate::infrastructure::filesystem::StorageRole;
 use crate::{Error, Result};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct LibraryFolderUpdate {
+    pub id: i64,
+    pub completed_at: i64,
+}
+
 fn current_primary(connection: &Connection) -> Result<Option<i64>> {
     Ok(connection
         .query_row(
@@ -50,6 +56,32 @@ pub(super) fn require_idle(connection: &Connection) -> Result<()> {
 }
 
 impl Store {
+    pub(crate) fn library_folder_updates(
+        &self,
+        page: crate::domain::Page,
+        active_revision: &str,
+        runtime_ready: bool,
+    ) -> Result<Vec<LibraryFolderUpdate>> {
+        Ok(self
+            .connection
+            .prepare(
+                "SELECT id, completed_at FROM primary_library_changes
+             WHERE state='active' AND request_token IS NOT NULL AND completed_at IS NOT NULL
+             AND (?1=0 OR id<?1) AND (configuration_revision<>?2 OR ?3)
+             ORDER BY id DESC LIMIT ?4",
+            )?
+            .query_map(
+                params![page.after(), active_revision, runtime_ready, page.limit()],
+                |row| {
+                    Ok(LibraryFolderUpdate {
+                        id: row.get(0)?,
+                        completed_at: row.get(1)?,
+                    })
+                },
+            )?
+            .collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
     pub(crate) fn primary_library_target(&self, root: &str) -> Result<Option<i64>> {
         let id = self
             .connection

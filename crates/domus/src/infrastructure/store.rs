@@ -24,6 +24,7 @@ mod tag_reviews;
 pub use tag_reviews::{TagReview, TagReviewTrack};
 mod planning;
 mod primary_library;
+pub use primary_library::LibraryFolderUpdate;
 mod private_roots;
 mod publication;
 mod queries;
