@@ -4,6 +4,7 @@ import { Settings } from "./Catalog";
 import { LibraryFolders } from "./LibraryFolders";
 import { InsetSubcard, TextField } from "./components/ui";
 import type { Location } from "../src/generated/Location";
+import type { LibrarySetup } from "../src/generated/LibrarySetup";
 import { defaultAudioSettings as settings } from "./test-fixtures/audio";
 
 describe("text field notes", () => {
@@ -55,6 +56,26 @@ function render(props: Partial<React.ComponentProps<typeof Settings>> = {}) {
 }
 
 describe("system library settings", () => {
+  it("shows first-run setup as a popover and reuses the library folder control", () => {
+    const setup: LibrarySetup = {
+      primary_id: null,
+      primary_error: null,
+      output_configured: false,
+      folders: [],
+    };
+    const markup = render({
+      librarySetup: setup,
+      locations: [],
+      policy: { read_only: false },
+    });
+    expect(markup).toContain('class="first-run-dialog"');
+    expect(markup).toContain("Configure your Music library");
+    expect(markup).toContain("Primary library");
+    expect(markup).toContain("Backup libraries");
+    expect(markup).toContain("No primary folder selected.");
+    expect(markup).not.toContain('href="#/setup"');
+  });
+
   it.each([true, undefined])("shows saved values without enabling writes (%s)", (readOnly) => {
     const markup = render({
       policy: readOnly === undefined ? undefined : { read_only: readOnly },

@@ -167,6 +167,36 @@
 .setup-wizard {
   max-width: 960px;
 }
+.first-run-dialog {
+  width: min(56rem, calc(100vw - 2 * var(--space-3)));
+  max-height: calc(100dvh - 2 * var(--space-3));
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--modal-shadow);
+}
+.first-run-dialog::backdrop {
+  background: rgb(0 0 0 / 55%);
+}
+.first-run-content {
+  max-height: calc(100dvh - 12rem);
+  overflow: auto;
+  padding: var(--space-4);
+}
+.first-run-step {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+.first-run-step h2 {
+  margin: 0;
+  font-size: 15px;
+}
+.first-run-step p {
+  margin: 0;
+}
 .setup-wizard .step-rail {
   flex-wrap: wrap;
 }

@@ -177,18 +177,17 @@ for (const backup of [false, true]) {
 test("startup wizard saves missing output policy without scanning media", async ({ page }) => {
   await control(page, "/__fixture/reset", { output_configured: false });
   await page.goto("/");
-  await expect(page).toHaveURL(/#\/setup$/);
+  await expect(page).toHaveURL(/#\/settings$/);
   await expect(
-    page.getByRole("heading", { name: "Shared output policy", exact: true }),
+    page.getByRole("heading", { name: "Configure your Music library", exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Save initial output policy", exact: true }).click();
+  await page.getByRole("button", { name: "Save initial policy", exact: true }).click();
   await expect(page.getByText("An output policy is saved.", { exact: false })).toBeVisible();
-  await page.getByRole("button", { name: "Continue to finish", exact: true }).click();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Required setup is complete" })).toBeVisible();
-  await expect(
-    page.getByText("Backups and download providers are optional.", { exact: false }),
-  ).toBeVisible();
+  await expect(page.getByText("Continue in System Settings", { exact: false })).toBeVisible();
   await page.screenshot({ path: test.info().outputPath("setup-wizard.png"), fullPage: true });
+  await page.getByRole("button", { name: "Continue in System Settings", exact: true }).click();
   await page.getByRole("link", { name: "Open library", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Your Music library", exact: true }),
