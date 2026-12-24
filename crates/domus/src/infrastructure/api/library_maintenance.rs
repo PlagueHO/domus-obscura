@@ -1,4 +1,5 @@
 use super::*;
+use crate::application::workflows;
 use crate::domain::library::{
     LibraryComparison, LibraryScanPolicy, LibrarySetup, SaveLibraryScanPolicy,
 };
@@ -42,14 +43,8 @@ pub(super) async fn initialize_library_output(
 ) -> ApiResult<Json<i64>> {
     api.require_configuration_write().await?;
     Ok(Json(
-        api.database(|store| {
-            super::super::server::configuration::ConfigurationService::save_output_settings(
-                store,
-                None,
-                &OutputSettings::default(),
-            )
-        })
-        .await?,
+        api.database(|store| workflows::save_settings(store, None, &OutputSettings::default()))
+            .await?,
     ))
 }
 

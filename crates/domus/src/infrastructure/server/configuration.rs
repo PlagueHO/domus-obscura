@@ -492,19 +492,6 @@ impl ConfigurationService {
     pub(crate) fn active_revision(&self) -> &str {
         &self.active_revision
     }
-    pub(crate) fn output_settings(
-        store: &Store,
-    ) -> Result<Option<crate::infrastructure::store::SettingsVersion>> {
-        store.settings()
-    }
-
-    pub(crate) fn save_output_settings(
-        store: &mut Store,
-        expected: Option<i64>,
-        settings: &crate::domain::OutputSettings,
-    ) -> Result<i64> {
-        store.save_settings(expected, settings)
-    }
 
     pub(crate) fn library_roots(
         store: &Store,

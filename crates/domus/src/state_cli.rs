@@ -1,4 +1,5 @@
 use super::{json_file, number};
+use domus::application::workflows;
 use domus::application::{add_location, scan_location};
 use domus::domain::{LibraryPath, OutputSettings, Page};
 use domus::infrastructure::server::configuration::ConfigurationService;
@@ -35,9 +36,11 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
             let store = store(configuration, StoreOpenMode::Snapshot)?;
             println!(
                 "{}",
-                serde_json::to_string(
-                    &store.publication_destinations(number(job)?, number(version)?)?
-                )?
+                serde_json::to_string(&workflows::publication_destinations(
+                    &store,
+                    number(job)?,
+                    number(version)?,
+                )?)?
             );
         }
         ("source-candidate-prepare", [job, version, listing]) => {
@@ -53,7 +56,7 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
             let store = store(configuration, StoreOpenMode::Snapshot)?;
             println!(
                 "{}",
-                serde_json::to_string(&store.source_candidate(number(id)?)?)?
+                serde_json::to_string(&workflows::source_candidate(&store, number(id)?)?)?
             );
         }
         ("source-candidate-approve", [id, version, hash, acknowledgement])
@@ -62,7 +65,8 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
             let mut store = store(configuration, StoreOpenMode::Current)?;
             println!(
                 "{}",
-                serde_json::to_string(&store.approve_source_candidate(
+                serde_json::to_string(&workflows::approve_source_candidate(
+                    &mut store,
                     number(id)?,
                     number(version)?,
                     hash,
@@ -90,21 +94,29 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
             let mut store = store(configuration, StoreOpenMode::Current)?;
             println!(
                 "{}",
-                serde_json::to_string(&store.check_artwork(number(job)?, number(version)?)?)?
+                serde_json::to_string(&workflows::check_artwork(
+                    &mut store,
+                    number(job)?,
+                    number(version)?,
+                )?)?
             );
         }
         ("artwork-question", [id]) => {
             let store = store(configuration, StoreOpenMode::Snapshot)?;
             println!(
                 "{}",
-                serde_json::to_string(&store.artwork_decision(number(id)?)?)?
+                serde_json::to_string(&workflows::artwork_decision(&store, number(id)?)?)?
             );
         }
         ("artwork-resume", [id, version]) => {
             let mut store = store(configuration, StoreOpenMode::Current)?;
             println!(
                 "{}",
-                serde_json::to_string(&store.resume_artwork(number(id)?, number(version)?)?)?
+                serde_json::to_string(&workflows::resume_artwork(
+                    &mut store,
+                    number(id)?,
+                    number(version)?,
+                )?)?
             );
         }
         ("tag-review", [job, version, after, limit]) => {
@@ -112,7 +124,8 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
             let limit: u16 = number(limit)?;
             println!(
                 "{}",
-                serde_json::to_string(&store.tag_review(
+                serde_json::to_string(&workflows::tag_review(
+                    &store,
                     number(job)?,
                     number(version)?,
                     Page::new(number(after)?, limit)?,
@@ -121,12 +134,12 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
         }
         ("tag-review-approve", [job, version, hash]) => {
             let mut store = store(configuration, StoreOpenMode::Current)?;
-            store.approve_tag_review(number(job)?, number(version)?, hash)?;
+            workflows::approve_tag_review(&mut store, number(job)?, number(version)?, hash)?;
             println!("Exact tag approval saved. Work remains paused.");
         }
         ("tag-review-resume", [job, version, hash]) => {
             let mut store = store(configuration, StoreOpenMode::Current)?;
-            store.resume_tag_review(number(job)?, number(version)?, hash)?;
+            workflows::resume_tag_review(&mut store, number(job)?, number(version)?, hash)?;
             println!("Saved tag approval applied. No worker or download started.");
         }
         ("job-control", [job, version, action]) => {
@@ -144,14 +157,16 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
             let mut store = store(configuration, StoreOpenMode::Current)?;
             println!(
                 "{}",
-                serde_json::to_string(&store.request_job_control(job, version, action)?)?
+                serde_json::to_string(&workflows::request_job_control(
+                    &mut store, job, version, action,
+                )?)?
             );
         }
         ("job-control-status", [id]) => {
             let store = store(configuration, StoreOpenMode::Snapshot)?;
             println!(
                 "{}",
-                serde_json::to_string(&store.job_control(number(id)?)?)?
+                serde_json::to_string(&workflows::job_control(&store, number(id)?)?)?
             );
         }
         ("job-history", [job, version, after, limit]) => {
@@ -170,12 +185,12 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
             let mut store = store(configuration, StoreOpenMode::Current)?;
             println!(
                 "{}",
-                serde_json::to_string(&store.continue_job_control(id, version)?)?
+                serde_json::to_string(&workflows::continue_job_control(&mut store, id, version,)?)?
             );
         }
         ("question-answer", [id, version, choice]) => {
             let mut store = store(configuration, StoreOpenMode::Current)?;
-            store.answer(number(id)?, number(version)?, choice)?;
+            workflows::answer_question(&mut store, number(id)?, number(version)?, choice)?;
         }
         ("artwork-evidence", [job, version, candidate]) => {
             let store = store(configuration, StoreOpenMode::Snapshot)?;
@@ -203,7 +218,7 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
         }
         ("settings", []) => {
             let store = store(configuration, StoreOpenMode::Snapshot)?;
-            println!("{}", serde_json::to_string(&store.settings()?)?);
+            println!("{}", serde_json::to_string(&workflows::settings(&store)?)?);
         }
         ("settings-save", [expected, file]) => {
             let expected: i64 = number(expected)?;
@@ -219,29 +234,36 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
             let mut store = source.open_store(StoreOpenMode::Current)?;
             println!(
                 "{}",
-                store.save_settings((expected != 0).then_some(expected), &settings)?
+                workflows::save_settings(
+                    &mut store,
+                    (expected != 0).then_some(expected),
+                    &settings,
+                )?
             );
         }
         ("job-create", []) => {
             let mut store = store(configuration, StoreOpenMode::Current)?;
-            println!("{}", store.enqueue(1)?);
+            println!("{}", workflows::create_job(&mut store)?);
         }
         ("plan-prepare", [file]) => {
             let source = ConfigurationService::open(Path::new(configuration))?;
             let request: PlanRequest = json_file(&source, file, 2 * 1024 * 1024)?;
             let mut store = source.open_store(StoreOpenMode::Current)?;
-            println!("{}", serde_json::to_string(&store.prepare_plan(request)?)?);
+            println!(
+                "{}",
+                serde_json::to_string(&workflows::prepare_plan(&mut store, request)?)?
+            );
         }
         ("plan", [job, version]) => {
             let store = store(configuration, StoreOpenMode::Snapshot)?;
             println!(
                 "{}",
-                serde_json::to_string(&store.plan(number(job)?, number(version)?)?)?
+                serde_json::to_string(&workflows::plan(&store, number(job)?, number(version)?,)?)?
             );
         }
         ("plan-approve", [job, version]) => {
             let mut store = store(configuration, StoreOpenMode::Current)?;
-            store.approve_plan(number(job)?, number(version)?)?;
+            workflows::approve_plan(&mut store, number(job)?, number(version)?)?;
             println!("Plan approved. No transfer or file operation started.");
         }
         ("location-add", [root, kind]) => {
@@ -250,7 +272,7 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
         }
         ("location-add-paired", [root_id, kind]) => {
             let store = editable_store(configuration)?;
-            println!("{}", store.add_paired_location(root_id, kind)?);
+            println!("{}", workflows::add_paired_location(&store, root_id, kind)?);
         }
         ("location-check", [location]) => {
             let store = store(configuration, StoreOpenMode::ReadCurrent)?;
@@ -263,19 +285,19 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
         }
         ("location-bind", [location, expected]) => {
             let store = editable_store(configuration)?;
-            store.bind_location(number(location)?, expected)?;
+            workflows::bind_location(&store, number(location)?, expected)?;
             println!("Native library root identity bound. No media operation started.");
         }
         ("staging-bind", [root, expected]) => {
             let store = editable_store(configuration)?;
-            store.bind_staging_root(Path::new(root), expected)?;
+            workflows::bind_staging_root(&store, Path::new(root), expected)?;
             println!("Native staging root identity bound. No file operation started.");
         }
         ("location", [location]) => {
             let store = store(configuration, StoreOpenMode::Snapshot)?;
             println!(
                 "{}",
-                serde_json::to_string(&store.location(number(location)?)?)?
+                serde_json::to_string(&workflows::location(&store, number(location)?)?)?
             );
         }
         ("browse", [location, folder, after, limit]) => {
@@ -283,7 +305,8 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
             let page = Page::new(number(after)?, number(limit)?)?;
             println!(
                 "{}",
-                serde_json::to_string(&store.browse(
+                serde_json::to_string(&workflows::browse(
+                    &store,
                     number(location)?,
                     &LibraryPath::parse(folder)?,
                     page
