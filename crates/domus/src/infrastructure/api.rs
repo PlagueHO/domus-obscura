@@ -7,6 +7,7 @@ use super::store::{
     StoredPlan, StoredQuestion, TransferFile,
 };
 pub use crate::application::catalog::CatalogPlanRequest;
+use crate::application::workflows;
 use crate::domain::{
     CatalogArtist, CatalogPage, CatalogRelease, CatalogReleaseFilters, CatalogReleasePage,
 };
@@ -1998,7 +1999,10 @@ async fn share_bindings(
     ))
 }
 async fn location(State(api): State<Api>, Path(id): Path<i64>) -> ApiResult<Json<Location>> {
-    Ok(Json(api.database(move |store| store.location(id)).await?))
+    Ok(Json(
+        api.database(move |store| workflows::location(store, id))
+            .await?,
+    ))
 }
 
 async fn location_availability(
@@ -2171,16 +2175,13 @@ async fn entries(
     let page = Page::new(query.after, query.limit)?;
     let folder = LibraryPath::parse(&query.folder)?;
     Ok(Json(
-        api.database(move |store| store.browse(id, &folder, page))
+        api.database(move |store| workflows::browse(store, id, &folder, page))
             .await?,
     ))
 }
 async fn settings(State(api): State<Api>) -> ApiResult<Json<Option<SettingsVersion>>> {
     Ok(Json(
-        api.database(|store| {
-            super::server::configuration::ConfigurationService::output_settings(store)
-        })
-        .await?,
+        api.database(|store| workflows::settings(store)).await?,
     ))
 }
 
@@ -2290,11 +2291,7 @@ async fn save_settings(
     api.require_configuration_write().await?;
     Ok(Json(
         api.database(move |store| {
-            super::server::configuration::ConfigurationService::save_output_settings(
-                store,
-                request.expected_version,
-                &request.settings,
-            )
+            workflows::save_settings(store, request.expected_version, &request.settings)
         })
         .await?,
     ))
@@ -2357,7 +2354,7 @@ async fn create_job(
     State(api): State<Api>,
     Json(_request): Json<CreateJob>,
 ) -> ApiResult<Json<CreatedJob>> {
-    let job_id = api.database(|store| store.enqueue(1)).await?;
+    let job_id = api.database(workflows::create_job).await?;
     Ok(Json(CreatedJob {
         job_id,
         plan_version: 1,
@@ -2368,7 +2365,7 @@ async fn prepare_plan(
     Json(request): Json<PlanRequest>,
 ) -> ApiResult<Json<StoredPlan>> {
     Ok(Json(
-        api.database(move |store| store.prepare_plan(request))
+        api.database(move |store| workflows::prepare_plan(store, request))
             .await?,
     ))
 }
@@ -2377,14 +2374,15 @@ async fn plan(
     Path((id, version)): Path<(i64, i64)>,
 ) -> ApiResult<Json<StoredPlan>> {
     Ok(Json(
-        api.database(move |store| store.plan(id, version)).await?,
+        api.database(move |store| workflows::plan(store, id, version))
+            .await?,
     ))
 }
 async fn approve_plan(
     State(api): State<Api>,
     Path((id, version)): Path<(i64, i64)>,
 ) -> ApiResult<StatusCode> {
-    api.database(move |store| store.approve_plan(id, version))
+    api.database(move |store| workflows::approve_plan(store, id, version))
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -2655,7 +2653,7 @@ async fn publication_status(
     Path((id, version)): Path<(i64, i64)>,
 ) -> ApiResult<Json<Vec<super::store::PublicationDestination>>> {
     Ok(Json(
-        api.database(move |store| store.publication_destinations(id, version))
+        api.database(move |store| workflows::publication_destinations(store, id, version))
             .await?,
     ))
 }
@@ -2720,7 +2718,8 @@ async fn approve_source_candidate(
 ) -> ApiResult<Json<super::store::SourceCandidate>> {
     Ok(Json(
         api.database(move |store| {
-            store.approve_source_candidate(
+            workflows::approve_source_candidate(
+                store,
                 id,
                 request.plan_version,
                 &request.review_sha256,
@@ -2737,14 +2736,17 @@ async fn request_job_control(
     Json(request): Json<RequestJobControl>,
 ) -> ApiResult<Json<JobControl>> {
     Ok(Json(
-        api.database(move |store| store.request_job_control(id, version, request.action))
-            .await?,
+        api.database(move |store| {
+            workflows::request_job_control(store, id, version, request.action)
+        })
+        .await?,
     ))
 }
 
 async fn job_control(State(api): State<Api>, Path(id): Path<i64>) -> ApiResult<Json<JobControl>> {
     Ok(Json(
-        api.database(move |store| store.job_control(id)).await?,
+        api.database(move |store| workflows::job_control(store, id))
+            .await?,
     ))
 }
 
@@ -2766,7 +2768,7 @@ async fn continue_job_control(
     Json(request): Json<ContinueJobControl>,
 ) -> ApiResult<Json<String>> {
     Ok(Json(
-        api.database(move |store| store.continue_job_control(id, request.plan_version))
+        api.database(move |store| workflows::continue_job_control(store, id, request.plan_version))
             .await?,
     ))
 }
@@ -2776,7 +2778,7 @@ async fn check_artwork(
     Path((id, version)): Path<(i64, i64)>,
 ) -> ApiResult<Json<Option<ArtworkDecision>>> {
     Ok(Json(
-        api.database(move |store| store.check_artwork(id, version))
+        api.database(move |store| workflows::check_artwork(store, id, version))
             .await?,
     ))
 }
@@ -2786,7 +2788,7 @@ async fn artwork_decision(
     Path(id): Path<i64>,
 ) -> ApiResult<Json<ArtworkDecision>> {
     Ok(Json(
-        api.database(move |store| store.artwork_decision(id))
+        api.database(move |store| workflows::artwork_decision(store, id))
             .await?,
     ))
 }
@@ -2798,7 +2800,7 @@ async fn tag_review(
 ) -> ApiResult<Json<Option<super::store::TagReview>>> {
     let page = query.page()?;
     Ok(Json(
-        api.database(move |store| store.tag_review(job, version, page))
+        api.database(move |store| workflows::tag_review(store, job, version, page))
             .await?,
     ))
 }
@@ -2814,7 +2816,7 @@ async fn approve_tags(
     Path((job, version)): Path<(i64, i64)>,
     Json(command): Json<TagReviewCommand>,
 ) -> ApiResult<StatusCode> {
-    api.database(move |store| store.approve_tag_review(job, version, &command.sha256))
+    api.database(move |store| workflows::approve_tag_review(store, job, version, &command.sha256))
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -2824,7 +2826,7 @@ async fn resume_tags(
     Path((job, version)): Path<(i64, i64)>,
     Json(command): Json<TagReviewCommand>,
 ) -> ApiResult<StatusCode> {
-    api.database(move |store| store.resume_tag_review(job, version, &command.sha256))
+    api.database(move |store| workflows::resume_tag_review(store, job, version, &command.sha256))
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -2840,7 +2842,7 @@ async fn resume_artwork(
     Path(id): Path<i64>,
     Json(request): Json<ResumeArtwork>,
 ) -> ApiResult<StatusCode> {
-    api.database(move |store| store.resume_artwork(id, request.plan_version))
+    api.database(move |store| workflows::resume_artwork(store, id, request.plan_version))
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -2861,8 +2863,10 @@ async fn answer(
             "answer exceeds 512 bytes",
         ));
     }
-    api.database(move |store| store.answer(id, request.plan_version, &request.choice))
-        .await?;
+    api.database(move |store| {
+        workflows::answer_question(store, id, request.plan_version, &request.choice)
+    })
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 async fn events(

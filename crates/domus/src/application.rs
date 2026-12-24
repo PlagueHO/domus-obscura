@@ -21,6 +21,7 @@ pub mod recovery;
 pub use publication::{
     preview_album_replacements, preview_album_restore, publish_new_album, restore_album_replacement,
 };
+pub mod workflows;
 
 pub fn add_location(store: &Store, root: &Path, kind: &str) -> Result<i64> {
     let root = canonical_root(root)?;
