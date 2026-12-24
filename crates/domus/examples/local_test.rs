@@ -303,15 +303,24 @@ async fn guard(request: Request, next: Next) -> Response {
         headers.get_all(&name).iter().count() == 1
             && headers.get(&name).and_then(|value| value.to_str().ok()) == Some(expected)
     };
+    let document_navigation = unique(
+        header::HeaderName::from_static("sec-fetch-mode"),
+        "navigate",
+    ) && unique(
+        header::HeaderName::from_static("sec-fetch-dest"),
+        "document",
+    );
+    let cross_site_subresource = headers
+        .get_all("sec-fetch-site")
+        .iter()
+        .any(|value| value == "cross-site")
+        && !document_navigation;
     let safe = unique(header::HOST, AUTHORITY)
         && headers
             .get_all(header::ORIGIN)
             .iter()
             .all(|value| value == ORIGIN)
-        && !headers
-            .get_all("sec-fetch-site")
-            .iter()
-            .any(|value| value == "cross-site")
+        && !cross_site_subresource
         && (matches!(*request.method(), Method::GET | Method::HEAD)
             || (unique(header::ORIGIN, ORIGIN)
                 && headers.get_all("x-domus-csrf").iter().count() == 1
