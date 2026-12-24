@@ -765,6 +765,9 @@ small {
   overflow: auto;
   overscroll-behavior: contain;
 }
+.settings-dialog .configuration-content {
+  padding-block-end: var(--space-2);
+}
 .settings-dialog .configuration-content:focus-visible {
   outline-offset: -2px;
 }
