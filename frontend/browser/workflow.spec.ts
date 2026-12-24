@@ -187,7 +187,7 @@ test("startup wizard saves missing output policy without scanning media", async 
     page.getByRole("heading", { name: "Required setup is complete", exact: true }),
   ).toBeVisible();
   await page.screenshot({ path: test.info().outputPath("setup-wizard.png"), fullPage: true });
-  await page.getByRole("button", { name: "Continue in System Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Return to main window", exact: true }).click();
   await page.getByRole("link", { name: "Browse the indexed library", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Your Music library", exact: true }),
