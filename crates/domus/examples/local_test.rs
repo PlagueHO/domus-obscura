@@ -308,10 +308,6 @@ async fn guard(request: Request, next: Next) -> Response {
             .get_all(header::ORIGIN)
             .iter()
             .all(|value| value == ORIGIN)
-        && !headers
-            .get_all("sec-fetch-site")
-            .iter()
-            .any(|value| value == "cross-site")
         && (matches!(*request.method(), Method::GET | Method::HEAD)
             || (unique(header::ORIGIN, ORIGIN)
                 && headers.get_all("x-domus-csrf").iter().count() == 1

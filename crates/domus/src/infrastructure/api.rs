@@ -1392,14 +1392,10 @@ fn check_request(api: &Api, request: &Request) -> ApiResult<()> {
     }
     let headers = request.headers();
     if api.0.broker.is_none()
-        && (headers
+        && headers
             .get_all(header::ORIGIN)
             .iter()
             .any(|origin| origin != api.0.origin.as_str())
-            || headers
-                .get_all("sec-fetch-site")
-                .iter()
-                .any(|site| site == "cross-site"))
     {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
