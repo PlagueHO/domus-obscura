@@ -273,6 +273,17 @@ async fn harness_guards_host_origin_csrf_and_body_size_without_cors() -> TestRes
         .header(header::HOST, AUTHORITY)
         .header("sec-fetch-site", "cross-site")
         .body(Body::empty())?;
+    assert_eq!(
+        app.clone().oneshot(request).await?.status(),
+        StatusCode::FORBIDDEN
+    );
+    let request = axum::http::Request::builder()
+        .uri("/")
+        .header(header::HOST, AUTHORITY)
+        .header("sec-fetch-site", "cross-site")
+        .header("sec-fetch-mode", "navigate")
+        .header("sec-fetch-dest", "document")
+        .body(Body::empty())?;
     assert_eq!(app.clone().oneshot(request).await?.status(), StatusCode::OK);
     let request = axum::http::Request::builder()
         .method(Method::POST)

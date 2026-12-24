@@ -746,6 +746,14 @@ mod tests {
             .send()
             .await?;
         assert_eq!(browser_navigation.status().as_u16(), 200);
+        let cross_site_subresource = client
+            .get(format!("{origin}/api/discovery/artists"))
+            .header("Sec-Fetch-Site", "cross-site")
+            .header("Sec-Fetch-Mode", "cors")
+            .header("Sec-Fetch-Dest", "empty")
+            .send()
+            .await?;
+        assert_eq!(cross_site_subresource.status().as_u16(), 403);
         let rejected = client
             .get(format!("{origin}/api/session"))
             .header("Origin", "http://other.invalid")

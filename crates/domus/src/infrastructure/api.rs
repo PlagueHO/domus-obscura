@@ -1391,11 +1391,25 @@ fn check_request(api: &Api, request: &Request) -> ApiResult<()> {
         ));
     }
     let headers = request.headers();
-    if api.0.broker.is_none()
+    let document_navigation = headers.get_all("sec-fetch-mode").iter().count() == 1
         && headers
+            .get("sec-fetch-mode")
+            .is_some_and(|value| value == "navigate")
+        && headers.get_all("sec-fetch-dest").iter().count() == 1
+        && headers
+            .get("sec-fetch-dest")
+            .is_some_and(|value| value == "document");
+    let cross_site_subresource = headers
+        .get_all("sec-fetch-site")
+        .iter()
+        .any(|site| site == "cross-site")
+        && !document_navigation;
+    if api.0.broker.is_none()
+        && (headers
             .get_all(header::ORIGIN)
             .iter()
             .any(|origin| origin != api.0.origin.as_str())
+            || cross_site_subresource)
     {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
