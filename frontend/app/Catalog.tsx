@@ -592,8 +592,11 @@ function FirstRunWizard({
   }, [primaryReady]);
 
   useEffect(() => {
-    setStep(complete ? 2 : primaryReady && libraryReady ? 1 : 0);
-  }, [complete, libraryReady, primaryReady]);
+    setStep((current) => {
+      if (!primaryReady || !libraryReady) return 0;
+      return current === 0 ? 1 : current;
+    });
+  }, [libraryReady, primaryReady]);
 
   if (!open) return null;
 
