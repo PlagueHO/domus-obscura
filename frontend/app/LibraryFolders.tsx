@@ -5,6 +5,7 @@ import type { BackupLibrariesDraft } from "../src/generated/BackupLibrariesDraft
 import type { BackupLibrariesPreview } from "../src/generated/BackupLibrariesPreview";
 import type { BackupLibrariesChange } from "../src/generated/BackupLibrariesChange";
 import type { SaveBackupLibraries } from "../src/generated/SaveBackupLibraries";
+import type { LibrarySetup } from "../src/generated/LibrarySetup";
 import { ApiError, request } from "./api";
 import { useCommand, useResource } from "./hooks";
 import {
@@ -24,7 +25,7 @@ import {
 } from "./components/ui";
 import { Icon } from "./components/Media";
 import { FolderPicker } from "./FolderPicker";
-import { libraryFolder } from "./LibrarySetup";
+import { LibraryFolderRegistration, libraryFolder } from "./LibrarySetup";
 import { LibraryFolderChange, useLibraryFolderControl } from "./PrimaryLibrary";
 
 function FolderDialog({
@@ -162,11 +163,15 @@ export function LibraryFolders({
   disabled,
   readOnly,
   onChanged,
+  setup,
+  onReadyChange,
 }: {
   locations: Location[];
   disabled: boolean;
   readOnly: boolean;
   onChanged: () => void;
+  setup: LibrarySetup | undefined;
+  onReadyChange?: (ready: boolean) => void;
 }) {
   const control = useLibraryFolderControl();
   const configuration = useResource(
@@ -226,6 +231,15 @@ export function LibraryFolders({
     pendingId != null ||
     (changeId !== undefined && !retained);
   const dirty = primaryPath !== undefined || removed.length > 0 || additions.length > 0;
+  const ready =
+    Boolean(primary) &&
+    !applying &&
+    pendingId == null &&
+    !dirty &&
+    (change == null || (change.state === "active" && change.runtime_ready));
+  useEffect(() => {
+    onReadyChange?.(ready);
+  }, [dirty, ready, onReadyChange]);
   const draft = (
     nextPrimary: string | undefined,
     nextAdditions: string[],
@@ -450,6 +464,15 @@ export function LibraryFolders({
               <p className="muted">Current folder: {libraryFolder(primary)}</p>
             )}
           </div>
+          {!primary && setup && setup.folders.some((folder) => folder.location_id === null) && (
+            <LibraryFolderRegistration
+              setup={setup}
+              locations={locations}
+              disabled={disabled || readOnly}
+              onChanged={onChanged}
+              embedded
+            />
+          )}
           {legacyChange && !legacyChange.backup && (
             <LibraryFolderChange
               key={legacyChange.id}

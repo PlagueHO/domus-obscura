@@ -183,12 +183,12 @@ test("startup wizard saves missing output policy without scanning media", async 
   ).toBeVisible();
   await page.getByRole("button", { name: "Save initial policy", exact: true }).click();
   await expect(page.getByText("An output policy is saved.", { exact: false })).toBeVisible();
-  await page.getByRole("button", { name: "Continue", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Required setup is complete" })).toBeVisible();
-  await expect(page.getByText("Continue in System Settings", { exact: false })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Required setup is complete", exact: true }),
+  ).toBeVisible();
   await page.screenshot({ path: test.info().outputPath("setup-wizard.png"), fullPage: true });
   await page.getByRole("button", { name: "Continue in System Settings", exact: true }).click();
-  await page.getByRole("link", { name: "Open library", exact: true }).click();
+  await page.getByRole("link", { name: "Browse the indexed library", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Your Music library", exact: true }),
   ).toBeVisible();

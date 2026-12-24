@@ -66,12 +66,20 @@ function isSettingsRoute(route: string) {
 
 function useRoute() {
   const [route, setRoute] = useState(() => {
-    const current = window.location.hash.slice(1) || "/";
+    let current = window.location.hash.slice(1) || "/";
+    if (current === "/setup" || current.startsWith("/setup?")) {
+      window.history.replaceState(null, "", "#/settings");
+      current = "/settings";
+    }
     return { current, page: isSettingsRoute(current) ? "/" : current };
   });
   useEffect(() => {
     function change() {
-      const current = window.location.hash.slice(1) || "/";
+      let current = window.location.hash.slice(1) || "/";
+      if (current === "/setup" || current.startsWith("/setup?")) {
+        window.history.replaceState(null, "", "#/settings");
+        current = "/settings";
+      }
       setRoute((previous) => ({
         current,
         page: isSettingsRoute(current) ? previous.page : current,
@@ -406,7 +414,6 @@ export function App() {
 function ConnectedApp({ identity }: { identity: SessionIdentity }) {
   const selection = useAlbumSelection();
   const { current, page: route } = useRoute();
-  const settingsOpen = isSettingsRoute(current);
   const setup = useResource(async (signal) => {
     const [locations, settings, settingsPolicy, librarySetup] = await Promise.all([
       request<Location[]>("/api/locations?limit=100", { signal }),
@@ -417,6 +424,7 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
     return { locations, settings, settingsPolicy, librarySetup };
   }, "setup");
   const setupIncomplete = Boolean(setup.data && needsLibrarySetup(setup.data.librarySetup));
+  const settingsOpen = isSettingsRoute(current) || setupIncomplete;
   const dismissSettings = () => {
     if (setupIncomplete) return;
     window.location.replace(`#${route}`);
@@ -427,7 +435,7 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
     setupChecked.current = true;
     const status = setup.data.librarySetup;
     if (needsLibrarySetup(status)) {
-      window.location.hash = "/settings";
+      window.location.replace("#/settings");
     }
   }, [setup.data, setup.loading, setup.error]);
   const [poll, setPoll] = useState(false);

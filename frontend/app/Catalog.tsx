@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { CatalogArtist } from "../src/generated/CatalogArtist";
 import type { CatalogRelease } from "../src/generated/CatalogRelease";
 import type { CatalogReleasePage } from "../src/generated/CatalogReleasePage";
@@ -573,11 +573,12 @@ function FirstRunWizard({
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const command = useCommand();
-  const primaryReady = setup.primary_id !== null && setup.primary_error === null;
-  const complete = primaryReady && setup.output_configured;
+  const primaryReady = setup.primary_id !== null;
+  const [libraryReady, setLibraryReady] = useState(primaryReady);
+  const complete = primaryReady && libraryReady && setup.output_configured;
   const [step, setStep] = useState(primaryReady ? (setup.output_configured ? 2 : 1) : 0);
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!open) return;
     const element = dialog.current;
     if (element && !element.open) element.showModal();
@@ -587,8 +588,12 @@ function FirstRunWizard({
   }, [open]);
 
   useEffect(() => {
-    setStep(complete ? 2 : primaryReady ? 1 : 0);
-  }, [complete, primaryReady]);
+    setLibraryReady(primaryReady);
+  }, [primaryReady]);
+
+  useEffect(() => {
+    setStep(complete ? 2 : primaryReady && libraryReady ? 1 : 0);
+  }, [complete, libraryReady, primaryReady]);
 
   if (!open) return null;
 
@@ -623,7 +628,16 @@ function FirstRunWizard({
             </li>
           ))}
         </ol>
+        <Button variant="secondary" disabled={command.busy} onClick={onChanged}>
+          Check setup again
+        </Button>
         <Alert error={error || command.error} />
+        {setup.primary_error && (
+          <p role="status">
+            The saved library could not be verified: {setup.primary_error}. Restore access before
+            continued use.
+          </p>
+        )}
         {readOnly && (
           <p role="status">
             First-run changes are locked by the operator. Review the settings after the operator
@@ -633,21 +647,17 @@ function FirstRunWizard({
         {step === 0 && (
           <section className="first-run-step" aria-label="Primary library">
             <h2>Library</h2>
-            {setup.primary_error && (
-              <p role="status">
-                The saved library could not be verified: {setup.primary_error}. Restore access
-                before continuing.
-              </p>
-            )}
             <LibraryFolders
               locations={locations}
+              setup={setup}
               readOnly={readOnly}
               disabled={busy}
               onChanged={onChanged}
+              onReadyChange={setLibraryReady}
             />
             <DialogFooter>
               <Button
-                disabled={busy || !primaryReady}
+                disabled={busy || !primaryReady || !libraryReady}
                 onClick={() => setStep(setup.output_configured ? 2 : 1)}
               >
                 Continue to Music files
@@ -875,6 +885,7 @@ export function Settings({
             error={error}
             loading={loading}
             locations={locations}
+            librarySetup={librarySetup}
             readOnly={readOnly}
             onReload={onReload}
           />
@@ -888,12 +899,14 @@ function LibraryFoldersCard({
   error,
   loading,
   locations,
+  librarySetup,
   readOnly,
   onReload,
 }: {
   error: unknown;
   loading: boolean;
   locations: Location[];
+  librarySetup: LibrarySetup | undefined;
   readOnly: boolean;
   onReload: () => void;
 }) {
@@ -918,6 +931,7 @@ function LibraryFoldersCard({
       ) : (
         <LibraryFolders
           locations={locations}
+          setup={librarySetup}
           readOnly={readOnly}
           disabled={loading || Boolean(error)}
           onChanged={onReload}
