@@ -799,7 +799,7 @@ test("all folder pills share one line while long library paths wrap", async ({ p
         name: region === primary ? "Edit primary folder" : /^Remove /,
         exact: region === primary,
       });
-      await action.scrollIntoViewIfNeeded();
+      await action.evaluate((element) => element.scrollIntoView({ block: "center" }));
       await expect(action).toBeInViewport({ ratio: 1 });
     }
     const pane = page.getByRole("region", { name: "Settings content", exact: true });
