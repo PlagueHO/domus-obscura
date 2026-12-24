@@ -43,7 +43,7 @@ import {
 import { Album, Artist, ArtistPhotoManager, Settings } from "./Catalog";
 import { RequestPage } from "./Request";
 import { Library } from "./Library";
-import { SetupWizard, needsLibrarySetup } from "./LibrarySetup";
+import { needsLibrarySetup } from "./LibrarySetup";
 import { LibraryMaintenance } from "./LibraryMaintenance";
 import { DiagnosticsPage } from "./BackendConfiguration";
 import { Inbox } from "./Inbox";
@@ -66,12 +66,20 @@ function isSettingsRoute(route: string) {
 
 function useRoute() {
   const [route, setRoute] = useState(() => {
-    const current = window.location.hash.slice(1) || "/";
+    let current = window.location.hash.slice(1) || "/";
+    if (current === "/setup" || current.startsWith("/setup?")) {
+      window.history.replaceState(null, "", "#/settings");
+      current = "/settings";
+    }
     return { current, page: isSettingsRoute(current) ? "/" : current };
   });
   useEffect(() => {
     function change() {
-      const current = window.location.hash.slice(1) || "/";
+      let current = window.location.hash.slice(1) || "/";
+      if (current === "/setup" || current.startsWith("/setup?")) {
+        window.history.replaceState(null, "", "#/settings");
+        current = "/settings";
+      }
       setRoute((previous) => ({
         current,
         page: isSettingsRoute(current) ? previous.page : current,
@@ -86,7 +94,15 @@ function useRoute() {
   return route;
 }
 
-function SettingsDialog({ children, onDismiss }: { children: ReactNode; onDismiss: () => void }) {
+function SettingsDialog({
+  children,
+  onDismiss,
+  dismissLocked = false,
+}: {
+  children: ReactNode;
+  onDismiss: () => void;
+  dismissLocked?: boolean;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const element = dialog.current!;
@@ -101,6 +117,7 @@ function SettingsDialog({ children, onDismiss }: { children: ReactNode; onDismis
       onCancel={(event) => {
         if (event.target !== event.currentTarget) return;
         event.preventDefault();
+        if (dismissLocked) return;
         onDismiss();
       }}
     >
@@ -397,8 +414,6 @@ export function App() {
 function ConnectedApp({ identity }: { identity: SessionIdentity }) {
   const selection = useAlbumSelection();
   const { current, page: route } = useRoute();
-  const settingsOpen = isSettingsRoute(current);
-  const dismissSettings = () => window.location.replace(`#${route}`);
   const setup = useResource(async (signal) => {
     const [locations, settings, settingsPolicy, librarySetup] = await Promise.all([
       request<Location[]>("/api/locations?limit=100", { signal }),
@@ -408,13 +423,19 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
     ]);
     return { locations, settings, settingsPolicy, librarySetup };
   }, "setup");
+  const setupIncomplete = Boolean(setup.data && needsLibrarySetup(setup.data.librarySetup));
+  const settingsOpen = isSettingsRoute(current) || setupIncomplete;
+  const dismissSettings = () => {
+    if (setupIncomplete) return;
+    window.location.replace(`#${route}`);
+  };
   const setupChecked = useRef(false);
   useEffect(() => {
     if (setupChecked.current || setup.loading || setup.error || !setup.data) return;
     setupChecked.current = true;
     const status = setup.data.librarySetup;
     if (needsLibrarySetup(status)) {
-      window.location.hash = "/setup";
+      window.location.replace("#/settings");
     }
   }, [setup.data, setup.loading, setup.error]);
   const [poll, setPoll] = useState(false);
@@ -607,26 +628,9 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
       />
     );
   } else if (route === "/setup") {
-    page = setup.data ? (
-      <SetupWizard
-        setup={setup.data.librarySetup}
-        locations={locations}
-        readOnly={setup.data.settingsPolicy.read_only}
-        loading={setup.loading}
-        error={setup.error}
-        onChanged={setup.refresh}
-      />
-    ) : (
-      <Card title="Checking required setup">
-        <Alert error={setup.error} />
-        <p>
-          Reading the primary library and shared output policy. Failed reads do not mean setup is
-          missing.
-        </p>
-        <Button disabled={setup.loading} onClick={setup.refresh}>
-          Retry setup check
-        </Button>
-      </Card>
+    window.location.replace("#/settings");
+    page = (
+      <Card title="Opening System Settings">Required setup opens inside System Settings.</Card>
     );
   } else if (route === "/diagnostics") {
     page = <DiagnosticsPage />;
@@ -660,7 +664,7 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
             <p>
               Complete the setup wizard to select a primary library and save shared output policy.
             </p>
-            <a href="#/setup">Open setup wizard</a>
+            <a href="#/settings">Open System Settings</a>
           </Card>
         )}
         <Alert error={jobs.error} />
@@ -1007,7 +1011,7 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
         <footer>Music only · Local collection · No automatic downloads</footer>
       </main>
       {settingsOpen && (
-        <SettingsDialog onDismiss={dismissSettings}>
+        <SettingsDialog onDismiss={dismissSettings} dismissLocked={setupIncomplete}>
           <Settings
             key={current}
             settings={setup.data?.settings}

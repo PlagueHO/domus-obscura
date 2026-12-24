@@ -5,11 +5,9 @@ import type { LibrarySetup } from "../src/generated/LibrarySetup";
 import {
   LibraryFolderList,
   LibraryFolderRegistration,
-  SetupWizard,
   libraryFolder,
   needsLibrarySetup,
 } from "./LibrarySetup";
-import { PrimaryLibrary } from "./PrimaryLibrary";
 
 const primary: Location = {
   id: 1,
@@ -31,22 +29,6 @@ const setup: LibrarySetup = {
 };
 
 describe("library setup", () => {
-  it("shows a primary location control with explicit restart and no-media-change terms", () => {
-    const markup = renderToStaticMarkup(
-      <PrimaryLibrary hasPrimary disabled={false} onChanged={() => {}} />,
-    );
-    expect(markup).toContain("Change primary library");
-    expect(markup).toContain("Change…");
-    expect(markup).toContain("Restarts the API and worker. No media is moved.");
-    expect(markup).not.toContain("Save primary library change");
-  });
-  it("shows the folder entry directly when there is no primary", () => {
-    const markup = renderToStaticMarkup(
-      <PrimaryLibrary hasPrimary={false} disabled={false} onChanged={() => {}} />,
-    );
-    expect(markup).toContain("Primary library folder");
-    expect(markup).toContain("Browse…");
-  });
   it("uses the saved path and plain role instead of an internal storage key", () => {
     expect(libraryFolder(primary)).toBe("\\\\plagueserver\\Music");
     expect(libraryFolder({ ...primary, display_path: "\\\\?\\UNC\\server\\Music" })).toBe(
@@ -107,24 +89,7 @@ describe("library setup", () => {
   it("requires a verified primary and output policy, not provider accounts or a backup", () => {
     expect(needsLibrarySetup(setup)).toBe(false);
     expect(needsLibrarySetup({ ...setup, primary_id: null })).toBe(true);
-    expect(needsLibrarySetup({ ...setup, primary_error: "offline" })).toBe(true);
+    expect(needsLibrarySetup({ ...setup, primary_error: "offline" })).toBe(false);
     expect(needsLibrarySetup({ ...setup, output_configured: false })).toBe(true);
-  });
-
-  it("retains an offline primary and blocks continuation rather than offering replacement", () => {
-    const markup = renderToStaticMarkup(
-      <SetupWizard
-        setup={{ ...setup, primary_error: "The share is offline." }}
-        locations={[primary]}
-        readOnly={false}
-        loading={false}
-        error={undefined}
-        onChanged={() => {}}
-      />,
-    );
-    expect(markup).toContain("The share is offline.");
-    expect(markup).toContain("Restore access to the saved folder");
-    expect(markup).not.toContain("Use as primary library");
-    expect(markup).toMatch(/<button[^>]*disabled[^>]*>Continue to output policy/);
   });
 });

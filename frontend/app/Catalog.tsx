@@ -21,6 +21,8 @@ import {
   Button,
   Check,
   Cover,
+  DialogFooter,
+  DialogHeader,
   Empty,
   EmptyState,
   HeaderCard,
@@ -42,6 +44,7 @@ import { AudioProfileSelect, audioProfileLabel, outputWithAudioPolicy } from "./
 import { SelectAlbum } from "./AlbumSelection";
 import { defaultTagPolicy, FrozenTagPolicy, sameTagPolicy, TagPolicyFields } from "./TagPolicy";
 import { LibraryFolders } from "./LibraryFolders";
+import { needsLibrarySetup } from "./LibrarySetup";
 
 export function ReleaseCard({ release }: { release: CatalogReleaseSummary }) {
   return <AlbumCard release={release} />;
@@ -547,6 +550,177 @@ export function Album({
   );
 }
 
+function FirstRunWizard({
+  open,
+  setup,
+  locations,
+  readOnly,
+  loading,
+  error,
+  onChanged,
+  onClose,
+  onReturn,
+}: {
+  open: boolean;
+  setup: LibrarySetup;
+  locations: Location[];
+  readOnly: boolean;
+  loading: boolean;
+  error: unknown;
+  onChanged: () => void;
+  onClose: () => void;
+  onReturn: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const command = useCommand();
+  const primaryReady = setup.primary_id !== null;
+  const [libraryReady, setLibraryReady] = useState(primaryReady);
+  const complete = primaryReady && libraryReady && setup.output_configured;
+  const [step, setStep] = useState(primaryReady ? (setup.output_configured ? 2 : 1) : 0);
+
+  useEffect(() => {
+    if (!open) return;
+    const element = dialog.current;
+    if (element && !element.open) element.showModal();
+    return () => {
+      if (element?.open) element.close();
+    };
+  }, [open]);
+
+  useEffect(() => {
+    setLibraryReady(primaryReady);
+  }, [primaryReady]);
+
+  useEffect(() => {
+    setStep(complete ? 2 : primaryReady && libraryReady ? 1 : 0);
+  }, [complete, libraryReady, primaryReady]);
+
+  if (!open) return null;
+
+  const busy = loading || Boolean(error) || command.busy;
+
+  return (
+    <dialog
+      ref={dialog}
+      className="first-run-dialog"
+      aria-labelledby="first-run-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (complete) onClose();
+      }}
+    >
+      <DialogHeader
+        titleId="first-run-title"
+        title="Configure your Music library"
+        descriptionId="first-run-description"
+      >
+        Complete the required library and music file settings.
+      </DialogHeader>
+      <div className="first-run-content">
+        <ol className="step-rail" aria-label="First-run setup steps">
+          {["Library", "Music files", "Finish"].map((label, index) => (
+            <li
+              key={label}
+              data-state={index === step ? "current" : index < step ? "done" : "future"}
+            >
+              <span>{index + 1}</span>
+              {label}
+            </li>
+          ))}
+        </ol>
+        <Button variant="secondary" disabled={command.busy} onClick={onChanged}>
+          Check setup again
+        </Button>
+        <Alert error={error || command.error} />
+        {setup.primary_error && (
+          <p role="status">
+            The saved library could not be verified: {setup.primary_error}. Restore access before
+            continued use.
+          </p>
+        )}
+        {readOnly && (
+          <p role="status">
+            First-run changes are locked by the operator. Review the settings after the operator
+            allows changes.
+          </p>
+        )}
+        {step === 0 && (
+          <section className="first-run-step" aria-label="Primary library">
+            <h2>Library</h2>
+            <LibraryFolders
+              locations={locations}
+              setup={setup}
+              readOnly={readOnly}
+              disabled={busy}
+              onChanged={onChanged}
+              onReadyChange={setLibraryReady}
+            />
+            <DialogFooter>
+              <Button
+                disabled={busy || !primaryReady || !libraryReady}
+                onClick={() => setStep(setup.output_configured ? 2 : 1)}
+              >
+                Continue to Music files
+              </Button>
+            </DialogFooter>
+          </section>
+        )}
+        {step === 1 && (
+          <section className="first-run-step" aria-label="Shared output policy">
+            <h2>Music files</h2>
+            {setup.output_configured ? (
+              <p role="status">An output policy is saved.</p>
+            ) : (
+              <>
+                <p>
+                  Save the initial shared policy for MP3 and FLAC, preferred MP3 320 kbps, and 400 ×
+                  400 px artwork.
+                </p>
+                <Button
+                  disabled={busy || readOnly}
+                  onClick={() =>
+                    void command.run(async () => {
+                      await request<number>("/api/library/setup/output", { body: {} });
+                      onChanged();
+                    })
+                  }
+                  busy={command.busy}
+                >
+                  Save initial policy
+                </Button>
+              </>
+            )}
+            <DialogFooter>
+              <Button variant="secondary" onClick={() => setStep(0)}>
+                Back
+              </Button>
+              <Button disabled={busy || !complete} onClick={() => setStep(2)}>
+                Continue
+              </Button>
+            </DialogFooter>
+          </section>
+        )}
+        {step === 2 && (
+          <section className="first-run-step" aria-label="Setup complete">
+            <h2>{complete ? "Required setup is complete" : "Required setup is incomplete"}</h2>
+            {complete && <p role="status">An output policy is saved.</p>}
+            <p>
+              Continue in System Settings to manage optional folders and services, or return to the
+              main window.
+            </p>
+            <DialogFooter>
+              <Button variant="secondary" onClick={onClose}>
+                Continue in System Settings
+              </Button>
+              <Button onClick={onReturn}>Return to main window</Button>
+            </DialogFooter>
+          </section>
+        )}
+      </div>
+    </dialog>
+  );
+}
+
 export function Settings({
   settings,
   locations,
@@ -555,6 +729,7 @@ export function Settings({
   error,
   loading = false,
   onReload,
+  librarySetup,
   onDismiss,
 }: {
   settings: SettingsVersion | null | undefined;
@@ -568,7 +743,14 @@ export function Settings({
   onDismiss?: () => void;
 }) {
   const [savedVersion, setSavedVersion] = useState<number>();
+  const [wizardOpen, setWizardOpen] = useState(
+    librarySetup ? needsLibrarySetup(librarySetup) : false,
+  );
   const readOnly = policy?.read_only ?? true;
+
+  useEffect(() => {
+    if (librarySetup && needsLibrarySetup(librarySetup)) setWizardOpen(true);
+  }, [librarySetup]);
 
   return (
     <>
@@ -582,8 +764,25 @@ export function Settings({
       </header>
       <div className="settings-intro">
         <p className="muted">Manage the application and shared Music library.</p>
-        <a href="#/setup">Open setup wizard</a>
+        {librarySetup && (
+          <Button variant="ghost" onClick={() => setWizardOpen(true)}>
+            Open setup wizard
+          </Button>
+        )}
       </div>
+      {librarySetup && (
+        <FirstRunWizard
+          open={wizardOpen}
+          setup={librarySetup}
+          locations={locations}
+          readOnly={readOnly}
+          loading={loading}
+          error={error}
+          onChanged={onReload}
+          onClose={() => setWizardOpen(false)}
+          onReturn={() => onDismiss?.()}
+        />
+      )}
       <BackendConfiguration
         onRefreshRelated={onReload}
         onDismiss={onDismiss}
@@ -687,6 +886,7 @@ export function Settings({
             error={error}
             loading={loading}
             locations={locations}
+            librarySetup={librarySetup}
             readOnly={readOnly}
             onReload={onReload}
           />
@@ -700,12 +900,14 @@ function LibraryFoldersCard({
   error,
   loading,
   locations,
+  librarySetup,
   readOnly,
   onReload,
 }: {
   error: unknown;
   loading: boolean;
   locations: Location[];
+  librarySetup: LibrarySetup | undefined;
   readOnly: boolean;
   onReload: () => void;
 }) {
@@ -730,6 +932,7 @@ function LibraryFoldersCard({
       ) : (
         <LibraryFolders
           locations={locations}
+          setup={librarySetup}
           readOnly={readOnly}
           disabled={loading || Boolean(error)}
           onChanged={onReload}

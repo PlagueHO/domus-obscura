@@ -4,6 +4,7 @@ import { Settings } from "./Catalog";
 import { LibraryFolders } from "./LibraryFolders";
 import { InsetSubcard, TextField } from "./components/ui";
 import type { Location } from "../src/generated/Location";
+import type { LibrarySetup } from "../src/generated/LibrarySetup";
 import { defaultAudioSettings as settings } from "./test-fixtures/audio";
 
 describe("text field notes", () => {
@@ -55,6 +56,71 @@ function render(props: Partial<React.ComponentProps<typeof Settings>> = {}) {
 }
 
 describe("system library settings", () => {
+  it("shows first-run setup as a popover and reuses the library folder control", () => {
+    const setup: LibrarySetup = {
+      primary_id: null,
+      primary_error: null,
+      output_configured: false,
+      folders: [],
+    };
+    const markup = render({
+      librarySetup: setup,
+      locations: [],
+      policy: { read_only: false },
+    });
+    expect(markup).toContain('class="first-run-dialog"');
+    expect(markup).toContain("Configure your Music library");
+    expect(markup).toContain("Primary library");
+    expect(markup).toContain("Backup libraries");
+    expect(markup).toContain("No primary folder selected.");
+    expect(markup).not.toContain('href="#/setup"');
+  });
+
+  it("keeps an offline saved primary configured and offers setup reload", () => {
+    const setup: LibrarySetup = {
+      primary_id: 1,
+      primary_error: "The saved library is offline.",
+      output_configured: false,
+      folders: [],
+    };
+    const markup = render({
+      librarySetup: setup,
+      locations: [],
+      policy: { read_only: false },
+    });
+    expect(markup).toContain("Configure your Music library");
+    expect(markup).toContain("The saved library could not be verified");
+    expect(markup).toContain("Check setup again");
+  });
+
+  it("offers eligible host folder registration from the shared folder card", () => {
+    const setup: LibrarySetup = {
+      primary_id: null,
+      primary_error: null,
+      output_configured: false,
+      folders: [
+        {
+          root_id: "main",
+          display_path: "D:\\Music",
+          paired: false,
+          location_id: null,
+        },
+      ],
+    };
+    const markup = renderToStaticMarkup(
+      <LibraryFolders
+        locations={[]}
+        setup={setup}
+        readOnly={false}
+        disabled={false}
+        onChanged={() => {}}
+      />,
+    );
+    expect(markup).toContain("D:\\Music");
+    expect(markup).toContain("Select a configured folder");
+    expect(markup).toContain("Use as primary");
+  });
+
   it.each([true, undefined])("shows saved values without enabling writes (%s)", (readOnly) => {
     const markup = render({
       policy: readOnly === undefined ? undefined : { read_only: readOnly },
@@ -165,6 +231,7 @@ describe("system library settings", () => {
       const markup = renderToStaticMarkup(
         <LibraryFolders
           locations={locations}
+          setup={undefined}
           readOnly={false}
           disabled={false}
           onChanged={() => {}}
@@ -192,7 +259,7 @@ describe("system library settings", () => {
       { readOnly: false, disabled: true },
     ])("disables every folder command while writes are unavailable (%j)", (props) => {
       const markup = renderToStaticMarkup(
-        <LibraryFolders locations={locations} {...props} onChanged={() => {}} />,
+        <LibraryFolders locations={locations} setup={undefined} {...props} onChanged={() => {}} />,
       );
       const buttons = markup.match(/<button\b[^>]*>/g) ?? [];
       expect(buttons.length).toBeGreaterThan(0);
