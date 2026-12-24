@@ -592,11 +592,8 @@ function FirstRunWizard({
   }, [primaryReady]);
 
   useEffect(() => {
-    setStep((current) => {
-      if (!primaryReady || !libraryReady) return 0;
-      return current === 0 ? 1 : current;
-    });
-  }, [libraryReady, primaryReady]);
+    setStep(complete ? 2 : primaryReady && libraryReady ? 1 : 0);
+  }, [complete, libraryReady, primaryReady]);
 
   if (!open) return null;
 
@@ -706,6 +703,7 @@ function FirstRunWizard({
         {step === 2 && (
           <section className="first-run-step" aria-label="Setup complete">
             <h2>{complete ? "Required setup is complete" : "Required setup is incomplete"}</h2>
+            {complete && <p role="status">An output policy is saved.</p>}
             <p>
               Continue in System Settings to manage optional folders and services, or return to the
               main window.
