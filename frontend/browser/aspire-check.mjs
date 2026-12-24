@@ -45,7 +45,12 @@ try {
     }
   });
   await page.goto(origin, { waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("heading", { level: 1 }))
+  await expect(
+    page
+      .getByRole("heading", { level: 1 })
+      .or(page.getByRole("heading", { level: 2, name: "Configure your Music library" }))
+      .first(),
+  )
     .toBeVisible({ timeout: 15_000 })
     .catch((error) => {
       throw new Error(`Connected app failed: ${errors.join("; ")}`, {
@@ -91,7 +96,7 @@ import { createRoot } from "react-dom/client";
 import Probe from "./${name}-probe.tsx";
 import "./${name}-style.css";
 const root = document.createElement("section");
-document.body.appendChild(root);
+(Array.from(document.querySelectorAll("dialog:modal")).at(-1) ?? document.body).appendChild(root);
 createRoot(root).render(<Probe />);`,
     { flag: "wx" },
   );
