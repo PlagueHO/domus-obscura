@@ -16,6 +16,7 @@ import {
 } from "./components/ui";
 import { Icon } from "./components/Media";
 import { SoulseekAccount } from "./SoulseekAccount";
+import { ArtistPhotoBindings } from "./ArtistPhotoBindings";
 import { configurationSections } from "./backend-configuration-state";
 
 const providerSections = [
@@ -67,12 +68,14 @@ export function BackendConfiguration({
   output,
   roots,
   onRefreshRelated,
+  onArtistPhotoChanged,
   onDismiss,
   relatedLoading = false,
 }: {
   output?: ReactNode;
   roots?: ReactNode;
   onRefreshRelated?: () => void;
+  onArtistPhotoChanged?: ((artistId: string) => void) | undefined;
   onDismiss?: (() => void) | undefined;
   relatedLoading?: boolean;
 }) {
@@ -102,6 +105,7 @@ export function BackendConfiguration({
   const saveTarget =
     saveFooter && saveActions ? { footer: saveFooter, actions: saveActions } : null;
   const [accountRefresh, setAccountRefresh] = useState(0);
+  const [artistPhotoRefresh, setArtistPhotoRefresh] = useState(0);
   useEffect(() => {
     content.current?.scrollTo(0, 0);
   }, [section]);
@@ -154,6 +158,7 @@ export function BackendConfiguration({
         refresh: () => {
           resource.refresh();
           setAccountRefresh((value) => value + 1);
+          setArtistPhotoRefresh((value) => value + 1);
           onRefreshRelated?.();
         },
       }}
@@ -244,7 +249,15 @@ export function BackendConfiguration({
                       </Subcard>
                     </div>
                   )}
-                  {providerSections.some(({ id }) => id === section) && (
+                  {section === "music_artist_photos" && state && (
+                    <ArtistPhotoBindings
+                      readOnly={policyReadOnly || !fresh}
+                      enabled={state.active.services.artist_images.includes("wikimedia-commons")}
+                      onChanged={onArtistPhotoChanged}
+                      refreshKey={artistPhotoRefresh}
+                    />
+                  )}
+                  {(section === "music_search" || section === "music_artwork") && (
                     <p>Settings are not available yet.</p>
                   )}
                 </ConfigurationCard>

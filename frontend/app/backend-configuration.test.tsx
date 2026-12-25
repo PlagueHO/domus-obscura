@@ -236,13 +236,54 @@ describe("operator-owned host configuration", () => {
   it.each([
     ["music_search", "Music search"],
     ["music_artwork", "Album artwork"],
-    ["music_artist_photos", "Artist photos"],
-  ])("shows %s as a placeholder without photo controls", (section, title) => {
+  ])("shows %s as a placeholder without provider controls", (section, title) => {
     vi.stubGlobal("location", { hash: `#/settings?section=${section}` });
     const markup = render(state);
     expect(markup).toContain(`<h2>${title}</h2>`);
     expect(markup).toContain("Settings are not available yet.");
     expect(markup).not.toContain("Artist photo links");
+  });
+  it("shows guarded artist photo controls in the Artist photos section", () => {
+    vi.stubGlobal("location", { hash: "#/settings?section=music_artist_photos" });
+    const enabled = {
+      ...state,
+      active: {
+        ...configuration,
+        services: {
+          ...configuration.services,
+          artist_images: ["wikimedia-commons" as const],
+        },
+      },
+      saved: {
+        ...configuration,
+        services: {
+          ...configuration.services,
+          artist_images: ["wikimedia-commons" as const],
+        },
+      },
+    };
+    const markup = render(enabled);
+    expect(markup).toContain("<h2>Artist photos</h2>");
+    expect(markup).toContain("Artist photo links");
+    expect(markup).toContain("MusicBrainz artist ID");
+    expect(markup).toContain("Commons File title");
+  });
+  it("disables artist photo writes when configuration is read-only", () => {
+    vi.stubGlobal("location", { hash: "#/settings?section=music_artist_photos" });
+    const enabledReadOnly = {
+      ...state,
+      active: {
+        ...configuration,
+        system_settings_read_only: true,
+        services: {
+          ...configuration.services,
+          artist_images: ["wikimedia-commons" as const],
+        },
+      },
+    };
+    const markup = render(enabledReadOnly);
+    expect(markup).toContain("Artist photo links");
+    expect(markup).toMatch(/<fieldset[^>]*disabled[^>]*>/);
   });
   it.each([
     ["music_musicbrainz", "Music search"],

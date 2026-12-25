@@ -40,7 +40,7 @@ import {
   Switch,
   TextField,
 } from "./components/ui";
-import { Album, Artist, ArtistPhotoManager, Settings } from "./Catalog";
+import { Album, Artist, ArtistPhotoManager, Settings, artistPhotoChangeMatches } from "./Catalog";
 import { RequestPage } from "./Request";
 import { Library } from "./Library";
 import { needsLibrarySetup } from "./LibrarySetup";
@@ -414,6 +414,7 @@ export function App() {
 function ConnectedApp({ identity }: { identity: SessionIdentity }) {
   const selection = useAlbumSelection();
   const { current, page: route } = useRoute();
+  const [artistPhotoRevision, setArtistPhotoRevision] = useState(0);
   const setup = useResource(async (signal) => {
     const [locations, settings, settingsPolicy, librarySetup] = await Promise.all([
       request<Location[]>("/api/locations?limit=100", { signal }),
@@ -522,7 +523,14 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
     const search = new URLSearchParams(route.split("?")[1]).get("q") ?? "";
     page = <Search key={search} term={search} locations={locations} />;
   } else if (parts[1] === "artist" && routeId) {
-    page = <Artist key={routeId} id={routeId} locations={locations} />;
+    page = (
+      <Artist
+        key={routeId}
+        id={routeId}
+        locations={locations}
+        photoRevision={artistPhotoRevision}
+      />
+    );
   } else if (route === "/artist-photos") {
     page = (
       <>
@@ -1018,6 +1026,11 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
             locations={locations}
             policy={setup.data?.settingsPolicy}
             onSaved={() => setup.refresh()}
+            onArtistPhotoChanged={(changedArtist) => {
+              if (artistPhotoChangeMatches(changedArtist, routeId)) {
+                setArtistPhotoRevision((value) => value + 1);
+              }
+            }}
             error={setup.error}
             loading={setup.loading}
             onReload={setup.refresh}

@@ -382,6 +382,21 @@ the previous primary is not converted into a backup.
 See [the developer workflow](developer-workflow.md#change-the-primary-library-in-settings)
 for limits and uncertain-activation recovery.
 
+### In-app configuration activation
+
+| Setting                               | Activation method                  | Required boundary                                                                           |
+| ------------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------- |
+| Library folders                       | Coordinated application activation | Native supervisor drains work, applies and restarts the API and worker.                     |
+| Soulseek account                      | Immediate private credential save  | The account file and revision update without host JSON or process restart.                  |
+| Artist photo links                    | Immediate shared policy save       | The exact binding and approval use versioned database policy.                               |
+| Music file policy                     | Immediate shared policy save       | Plans retain their frozen settings.                                                         |
+| Host listen, origin, identity and TLS | Operator-managed restart           | Stop API and workers, edit and validate the host file, then restart all components.         |
+| Application folder and state root     | Bootstrap exception                | Operators set these outside the browser. Validate them before database or cache activation. |
+
+The browser does not write host JSON or reload host configuration. It reports
+saved, active and restart-required state separately. Diagnostics keep revision
+and worker evidence outside the settings form.
+
 ## Certificates and peer networking
 
 Default single-user HTTP needs no certificate. Explicit HTTPS needs a valid
