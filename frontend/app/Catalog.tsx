@@ -50,10 +50,23 @@ export function ReleaseCard({ release }: { release: CatalogReleaseSummary }) {
   return <AlbumCard release={release} />;
 }
 
-export function Artist({ id, locations = [] }: { id: string; locations?: Location[] }) {
+export function artistPhotoChangeMatches(changedArtist: string, displayedArtist: string): boolean {
+  return changedArtist === displayedArtist;
+}
+
+export function Artist({
+  id,
+  locations = [],
+  photoRevision = 0,
+}: {
+  id: string;
+  locations?: Location[];
+  photoRevision?: number;
+}) {
   const [albumsReady, setAlbumsReady] = useState(false);
   const [managingPhoto, setManagingPhoto] = useState(false);
-  const [photoRevision, setPhotoRevision] = useState(0);
+  const [ownPhotoRevision, setOwnPhotoRevision] = useState(0);
+  const effectivePhotoRevision = photoRevision + ownPhotoRevision;
   const artist = useMetadataResource(
     (signal) =>
       request<CatalogResult<CatalogArtist>>(`/api/discovery/artists/${encodeURIComponent(id)}`, {
@@ -68,7 +81,12 @@ export function Artist({ id, locations = [] }: { id: string; locations?: Locatio
   return (
     <>
       <header className="hero artist-hero album-hero">
-        <ArtistPhoto key={id} id={id} title={identity?.name ?? id} revision={photoRevision} />
+        <ArtistPhoto
+          key={id}
+          id={id}
+          title={identity?.name ?? id}
+          revision={effectivePhotoRevision}
+        />
         <div>
           <h1>{identity?.name ?? "Artist"}</h1>
           <p>
@@ -105,7 +123,9 @@ export function Artist({ id, locations = [] }: { id: string; locations?: Locatio
         <ArtistPhotoManager
           artistId={id}
           onChanged={(changedArtist) => {
-            if (changedArtist === id) setPhotoRevision((value) => value + 1);
+            if (artistPhotoChangeMatches(changedArtist, id)) {
+              setOwnPhotoRevision((value) => value + 1);
+            }
           }}
         />
       )}
@@ -729,6 +749,7 @@ export function Settings({
   error,
   loading = false,
   onReload,
+  onArtistPhotoChanged,
   librarySetup,
   onDismiss,
 }: {
@@ -739,6 +760,7 @@ export function Settings({
   error?: unknown;
   loading?: boolean;
   onReload: () => void;
+  onArtistPhotoChanged?: ((artistId: string) => void) | undefined;
   librarySetup?: LibrarySetup | undefined;
   onDismiss?: () => void;
 }) {
@@ -785,6 +807,7 @@ export function Settings({
       )}
       <BackendConfiguration
         onRefreshRelated={onReload}
+        onArtistPhotoChanged={onArtistPhotoChanged}
         onDismiss={onDismiss}
         relatedLoading={loading}
         output={

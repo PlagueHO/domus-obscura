@@ -8,16 +8,22 @@ import { useCommand, useMetadataResource } from "./hooks";
 import { Alert, Button, Pager, SettingsRow, SettingsSaveButton } from "./components/ui";
 import { PhotoCredit } from "./ArtistPhoto";
 
+export function artistPhotoBindingsResourceKey(after: number, refreshKey: number): string {
+  return `artist-photo-bindings:${after}:${refreshKey}`;
+}
+
 export function ArtistPhotoBindings({
   readOnly,
   enabled,
   initialArtist,
   onChanged,
+  refreshKey = 0,
 }: {
   readOnly: boolean;
   enabled: boolean;
   initialArtist?: string | undefined;
   onChanged?: ((artistId: string) => void) | undefined;
+  refreshKey?: number;
 }) {
   const initial =
     initialArtist ??
@@ -40,7 +46,7 @@ export function ArtistPhotoBindings({
       request<ArtistPhotoBinding[]>(`/api/system/artist-photos?${query({ after, limit: 50 })}`, {
         signal,
       }),
-    String(after),
+    artistPhotoBindingsResourceKey(after, refreshKey),
   );
   const command = useCommand();
   const invalidate = () => {

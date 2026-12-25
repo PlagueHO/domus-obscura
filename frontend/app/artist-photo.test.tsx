@@ -1,10 +1,19 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { ArtistPhotoView, PhotoCredit } from "./ArtistPhoto";
-import { ArtistPhotoBindings } from "./ArtistPhotoBindings";
+import { artistPhotoChangeMatches } from "./Catalog";
+import { ArtistPhotoBindings, artistPhotoBindingsResourceKey } from "./ArtistPhotoBindings";
 import { generatedPhoto } from "../local-test/src/ArtistPhotoTest";
 
 describe("artist photo evidence", () => {
+  it("changes the bindings resource key when Settings refreshes", () => {
+    expect(artistPhotoBindingsResourceKey(0, 0)).toBe("artist-photo-bindings:0:0");
+    expect(artistPhotoBindingsResourceKey(0, 1)).toBe("artist-photo-bindings:0:1");
+  });
+  it("refreshes only the artist that the Settings edit changed", () => {
+    expect(artistPhotoChangeMatches("artist-a", "artist-a")).toBe(true);
+    expect(artistPhotoChangeMatches("artist-a", "artist-b")).toBe(false);
+  });
   it("shows complete credit as text with source and license links", () => {
     const markup = renderToStaticMarkup(
       <PhotoCredit
