@@ -16,6 +16,7 @@ import {
 } from "./components/ui";
 import { Icon } from "./components/Media";
 import { SoulseekAccount } from "./SoulseekAccount";
+import { ArtistPhotoBindings } from "./ArtistPhotoBindings";
 import { configurationSections } from "./backend-configuration-state";
 
 const providerSections = [
@@ -244,7 +245,13 @@ export function BackendConfiguration({
                       </Subcard>
                     </div>
                   )}
-                  {providerSections.some(({ id }) => id === section) && (
+                  {section === "music_artist_photos" && state && (
+                    <ArtistPhotoBindings
+                      readOnly={policyReadOnly || !fresh}
+                      enabled={state.active.services.artist_images.includes("wikimedia-commons")}
+                    />
+                  )}
+                  {(section === "music_search" || section === "music_artwork") && (
                     <p>Settings are not available yet.</p>
                   )}
                 </ConfigurationCard>
