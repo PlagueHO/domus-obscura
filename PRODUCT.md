@@ -709,8 +709,9 @@ music-specific acquisition states. Application navigation must have a level
 above the pages of an individual core. The approved future direction is a
 top-level application-mode switch with a mode-specific sidebar. The active
 mode name remains visible and header search stays scoped to that mode.
-Cross-media search requires an explicit All modes scope later. It must not
-replace active-mode search or become a permanent top-level function.
+If cross-media search is approved later, use an explicit All modes scope
+without replacing active-mode search. Do not add a permanent top-level
+navigation item for each core.
 
 The application header spans the sidebar and content in every layout. Show the
 application title once in that header, not again in the sidebar. Place the
@@ -721,8 +722,9 @@ settings at the bottom left. Future Chat remains a right-side panel entry only
 after a real service exists. The design study does not change the V1 runtime-AI
 exclusion.
 
-Notifications identify their owning core and operation. Shared Queue and
-scheduling infrastructure coordinate bounded operations without owning core
+Core-specific notifications identify their owning core and, when applicable,
+their operation. Shared Queue and scheduling infrastructure coordinate bounded
+operations without owning core
 domain decisions. Each core keeps its plans, approvals, recovery state, and
 completion rules. A later shared scheduler uses aggregate and per-core limits
 and keeps waiting, paused, failed, and interrupted work outside active
