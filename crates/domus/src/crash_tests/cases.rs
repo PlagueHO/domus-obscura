@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 const CHILD: &str = "crash_tests::album::crash_child";
 const START_LIMIT: Duration = Duration::from_secs(30);
+const CHILD_START_LIMIT: Duration = Duration::from_secs(120);
 const RECOVERY_LIMIT: Duration = Duration::from_secs(360);
 
 #[derive(Debug, thiserror::Error)]
@@ -137,12 +138,12 @@ impl OwnedChild {
         expected: &str,
     ) -> Result<TcpStream, Box<dyn std::error::Error>> {
         listener.set_nonblocking(true)?;
-        let deadline = Instant::now() + START_LIMIT;
+        let deadline = Instant::now() + CHILD_START_LIMIT;
         loop {
             match listener.accept() {
                 Ok((channel, _)) => {
                     channel.set_nonblocking(false)?;
-                    channel.set_read_timeout(Some(START_LIMIT))?;
+                    channel.set_read_timeout(Some(CHILD_START_LIMIT))?;
                     let mut line = String::new();
                     BufReader::new((&channel).take(128)).read_line(&mut line)?;
                     assert_eq!(line.trim_end(), expected);

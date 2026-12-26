@@ -161,12 +161,15 @@ fn worker_library_maintenance_scans_primary_and_backup() -> TestResult {
         locations.push(crate::application::add_location(&store, &root, kind)?);
     }
     let request = store.enqueue_library_scan(64, &"a".repeat(64))?;
+    let observer_database = worker.database_source.path().to_owned();
+    drop(store);
     let stop = Arc::new(AtomicBool::new(false));
     let stopping = stop.clone();
     let handle = std::thread::spawn(move || worker.supervise(stopping));
+    let observer = Store::open_read_current(&observer_database)?;
     let mut complete = false;
     for _ in 0..100 {
-        if store.worker_request(request.id)?.state == "complete" {
+        if observer.worker_request(request.id)?.state == "complete" {
             complete = true;
             break;
         }
@@ -178,9 +181,9 @@ fn worker_library_maintenance_scans_primary_and_backup() -> TestResult {
         .map_err(|_| Error::Internal("fixture supervisor panicked"))??;
     assert!(complete, "worker did not finish its accepted library scan");
     for location in locations {
-        assert_eq!(store.location(location)?.coverage, "complete");
+        assert_eq!(observer.location(location)?.coverage, "complete");
         assert_eq!(
-            store
+            observer
                 .browse(
                     location,
                     &crate::domain::LibraryPath::parse("")?,
@@ -191,7 +194,7 @@ fn worker_library_maintenance_scans_primary_and_backup() -> TestResult {
         );
     }
     assert!(
-        store
+        observer
             .compare_library_backup(2, "", 50)?
             .differences
             .is_empty()
