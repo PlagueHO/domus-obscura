@@ -706,14 +706,27 @@ Keep each core's domain rules, providers, data contracts and workflows separate.
 Share application-level facilities only where their behavior is genuinely
 common. Do not force TV episodes or movies into music releases, tracks or
 music-specific acquisition states. Application navigation must have a level
-above the pages of an individual core. Its final form still requires approval.
+above the pages of an individual core. The approved future direction is a
+top-level application-mode switch with a mode-specific sidebar. The active
+mode name remains visible and header search stays scoped to that mode.
+Cross-media search requires an explicit All modes scope later. It must not
+replace active-mode search or become a permanent top-level function.
 
-The current shell studies combine tabs with a collapsible icon/text sidebar.
 The application header spans the sidebar and content in every layout. Show the
-application title once in that header, not again in the sidebar.
-Place global Queue, notifications and the future Chat entry at the top right.
-Place Account and App settings at the bottom left. Chat opens a right-side panel
-in the design study only; this does not change the V1 runtime-AI exclusion.
+application title once in that header, not again in the sidebar. Place the
+mode switch near the application title and show only the selected mode's
+navigation items in the sidebar.
+Place global Queue and notifications at the top right. Place Account and App
+settings at the bottom left. Future Chat remains a right-side panel entry only
+after a real service exists. The design study does not change the V1 runtime-AI
+exclusion.
+
+Notifications identify their owning core and operation. Shared Queue and
+scheduling infrastructure coordinate bounded operations without owning core
+domain decisions. Each core keeps its plans, approvals, recovery state, and
+completion rules. A later shared scheduler uses aggregate and per-core limits
+and keeps waiting, paused, failed, and interrupted work outside active
+concurrency. It must not block unrelated eligible work.
 
 ## Confirmed Interface Design (V1)
 
