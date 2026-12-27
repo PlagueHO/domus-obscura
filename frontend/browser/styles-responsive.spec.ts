@@ -150,6 +150,39 @@ test("short mobile sidebar scrolls to the account control without shrinking targ
   expect(sidebar.scrollTop).toBeGreaterThan(0);
 });
 
+test("sidebar groups and collapse control work from the keyboard across widths", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "narrow", "Sets its own widths");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+  const sidebar = page.locator(".application-sidebar");
+  await expect(sidebar).toHaveAttribute("data-collapsed", "false");
+  await page.setViewportSize({ width: 375, height: 800 });
+  await expect(sidebar).toHaveAttribute("data-collapsed", "true");
+
+  await sidebar.getByRole("button", { name: "Expand sidebar" }).press("Enter");
+  await expect(sidebar.getByRole("button", { name: "Collapse sidebar" })).toBeFocused();
+  await expect(sidebar).toHaveAttribute("data-collapsed", "false");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
+
+  const music = sidebar.locator('summary[aria-label="Music"]');
+  const tv = sidebar.locator('summary[aria-label="TV shows"]');
+  const download = sidebar.getByRole("link", { name: "Download", exact: true });
+  await expect(download).toBeVisible();
+  await tv.press("Enter");
+  await expect(tv).toBeFocused();
+  await expect(sidebar.locator('details[data-tone="tv"]')).toHaveAttribute("open", "");
+  await expect(download).toBeHidden();
+  await music.press("Enter");
+  await expect(music).toBeFocused();
+  await expect(download).toBeVisible();
+  await expect(sidebar.locator("details[open]")).toHaveCount(1);
+
+  await sidebar.getByRole("button", { name: "Collapse sidebar" }).press("Enter");
+  await expect(sidebar.getByRole("button", { name: "Expand sidebar" })).toBeFocused();
+});
+
 test("the connected selection tray keeps its collapsed page clearance at 390px", async ({
   page,
 }, testInfo) => {
