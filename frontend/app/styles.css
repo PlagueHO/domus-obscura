@@ -1078,7 +1078,7 @@ svg {
 }
 .app-shell {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
   grid-template-rows: auto 1fr;
   min-height: 100dvh;
 }
@@ -1353,6 +1353,8 @@ select:disabled {
   padding: 2px 7px;
 }
 .sidebar {
+  box-sizing: border-box;
+  width: 220px;
   background: var(--surface);
   border-right: 1px solid var(--line);
   display: flex;
@@ -1364,34 +1366,200 @@ select:disabled {
   top: 60px;
   height: calc(100dvh - 60px);
 }
+.sidebar-top {
+  display: grid;
+  gap: var(--space-2);
+}
+.sidebar-control {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 32px;
+  padding: var(--space-1) var(--space-2);
+  justify-content: flex-start;
+  color: var(--muted);
+  font-size: var(--fs-body);
+  font-weight: 500;
+  text-align: left;
+}
+.sidebar-control svg {
+  width: 20px;
+  height: 20px;
+}
+.sidebar[data-collapsed="true"] .sidebar-collapse svg {
+  transform: rotate(180deg);
+}
+.sidebar-navigation {
+  display: grid;
+  gap: var(--space-2);
+}
+/* The same outline and two glows as .focus-header, in the group's icon colour. */
+.sidebar-group {
+  --tone: var(--accent);
+  --glow: rgb(255 180 84);
+  margin: 0;
+  border: 1px solid color-mix(in srgb, var(--tone) 22%, transparent);
+  border-radius: 12px;
+  background:
+    radial-gradient(
+      120% 140% at 0 0,
+      color-mix(in srgb, var(--tone) 24%, transparent),
+      transparent 55%
+    ),
+    radial-gradient(
+      90% 120% at 100% 100%,
+      color-mix(in srgb, var(--glow) 15%, transparent),
+      transparent 60%
+    ),
+    var(--surface);
+  interpolate-size: allow-keywords;
+}
+.sidebar-group[data-tone="tv"] {
+  --tone: var(--amber);
+  --glow: var(--coral);
+}
+.sidebar-group[data-tone="movies"] {
+  --tone: var(--coral);
+  --glow: var(--accent);
+}
+.sidebar-group[open] {
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--bg) 80%, transparent);
+}
+.sidebar-group > summary {
+  list-style: none;
+  cursor: pointer;
+  color: var(--text);
+  font-size: var(--fs-card-heading);
+  font-weight: 600;
+}
+.sidebar-group > summary > svg {
+  box-sizing: border-box;
+  width: 28px;
+  height: 28px;
+  padding: var(--space-1);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--tone) 18%, transparent);
+  color: var(--tone);
+}
+.sidebar-group > summary::-webkit-details-marker {
+  display: none;
+}
+.sidebar-chevron {
+  display: inline-flex;
+  margin-left: auto;
+  transition: transform 200ms ease;
+}
+.sidebar-group[open] > summary .sidebar-chevron {
+  transform: rotate(180deg);
+}
+.sidebar-group-items {
+  display: grid;
+  padding: 0 var(--space-1) var(--space-1);
+}
+/* The global reduced-motion rule does not reach ::details-content. */
+@media (prefers-reduced-motion: no-preference) {
+  .sidebar-group::details-content {
+    block-size: 0;
+    overflow: clip;
+    transition:
+      block-size 200ms ease,
+      content-visibility 200ms allow-discrete;
+  }
+  .sidebar-group[open]::details-content {
+    block-size: auto;
+  }
+}
 .side-link {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  flex-direction: row;
+  gap: var(--space-2);
   align-items: center;
-  justify-content: center;
-  padding: var(--space-1);
+  justify-content: flex-start;
+  padding: var(--space-1) var(--space-2);
   border: 1px solid transparent;
   border-radius: 8px;
   text-decoration: none;
   color: var(--muted);
   min-height: 32px;
-  font-size: 11px;
+  font-size: var(--fs-body);
+  font-weight: 500;
+  text-align: left;
 }
 .side-link svg {
+  flex: none;
   width: 20px;
   height: 20px;
 }
-.side-link:hover,
+.side-link:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
 .side-link.selected {
-  background: #261d39;
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+  color: var(--text);
+}
+.side-link.selected svg {
   color: var(--accent);
-  border-color: #70519c;
+}
+.sidebar-note,
+.sidebar-note:hover {
+  margin: 0;
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+  cursor: default;
 }
 .sidebar-utilities {
   margin-top: auto;
   display: grid;
-  gap: var(--space-1);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+.sidebar[data-collapsed="true"] {
+  width: 64px;
+}
+.sidebar[data-collapsed="true"] .sidebar-control {
+  justify-content: center;
+  padding-inline: 0;
+}
+.sidebar[data-collapsed="true"] .sidebar-control > span {
+  display: none;
+}
+/* Hidden from view only, so that screen readers keep the text. */
+.sidebar[data-collapsed="true"] .side-link > span:not(.sidebar-chevron) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.sidebar[data-collapsed="true"] .side-link {
+  justify-content: center;
+  padding-inline: 0;
+  gap: 0;
+}
+.sidebar[data-collapsed="true"] .sidebar-chevron {
+  margin-left: 0;
+}
+.sidebar[data-collapsed="true"] .sidebar-chevron svg {
+  width: 14px;
+  height: 14px;
+}
+.sidebar[data-collapsed="true"] .sidebar-group-items {
+  padding-inline: var(--space-1);
+}
+.application-sidebar-example {
+  width: min(100%, 280px);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.application-sidebar-example .application-sidebar {
+  position: relative;
+  top: auto;
+  height: 480px;
 }
 main {
   padding: 0 28px 20px;
@@ -2646,7 +2814,7 @@ footer {
 }
 @media (max-width: 700px) {
   .app-shell {
-    grid-template-columns: 56px minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, 1fr);
   }
   .orbit {
     grid-template-columns: auto minmax(0, 1fr);
@@ -2682,9 +2850,23 @@ footer {
     top: 104px;
     height: calc(100dvh - 104px);
   }
+  .application-sidebar:not([data-collapsed="true"]) {
+    width: 152px;
+  }
   .side-link {
-    min-height: 55px;
-    padding: 7px 4px;
+    min-height: 44px;
+    gap: var(--space-1);
+    padding-inline: var(--space-1);
+  }
+  .sidebar-control {
+    min-height: 44px;
+  }
+  .sidebar-group-items {
+    padding-inline: 0;
+  }
+  .side-link span {
+    overflow-wrap: anywhere;
+    line-height: 1.2;
   }
   .side-link svg {
     width: 20px;
@@ -3326,7 +3508,6 @@ th,
 footer,
 .badge,
 .identity,
-.side-link,
 .breadcrumbs,
 .status-pill,
 .step-rail li span,

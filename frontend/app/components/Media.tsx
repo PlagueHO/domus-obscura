@@ -14,6 +14,11 @@ export type IconName =
   | "home"
   | "search"
   | "music"
+  | "download"
+  | "tv"
+  | "movies"
+  | "chevron-down"
+  | "collapse"
   | "image"
   | "queue"
   | "inbox"
@@ -27,7 +32,6 @@ export type IconName =
   | "check"
   | "refresh"
   | "undo"
-  | "agent"
   | "folder"
   | "folder-up"
   | "edit"
@@ -41,6 +45,11 @@ export function Icon({ name }: { name: IconName }) {
     home: "m3 10 9-7 9 7v10H4V10m5 10v-7h6v7",
     search: "m16 16 5 5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0",
     music: "M9 18V5l12-2v13M9 7l12-2M9 18c0 2-6 4-6 1s6-4 6-1Zm12-2c0 2-6 4-6 1s6-4 6-1Z",
+    download: "M12 3v13m-5-5 5 5 5-5M5 21h14",
+    tv: "M4 6h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Zm4-3 4 3 4-3M8 21h8",
+    movies: "M4 4h16v16H4V4Zm4 0v16m8-16v16M4 9h4m8 0h4M4 15h4m8 0h4",
+    "chevron-down": "m6 9 6 6 6-6",
+    collapse: "M3 3h18v18H3zM9 3v18m7-13-4 4 4 4",
     image: "M4 4h16v16H4V4Zm0 12 5-5 4 4 2-2 5 5M15 8h.01",
     queue: "M8 6h13M8 12h13M8 18h13M3 6h1m-1 6h1m-1 6h1",
     inbox: "M4 4h16v16H4V4m0 9h5l1 3h4l1-3h5",
@@ -63,7 +72,6 @@ export function Icon({ name }: { name: IconName }) {
     eye: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Zm13 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
     warning: "m12 3 10 18H2L12 3Zm0 6v5m0 3v1",
     clock: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM12 6v6l4 2",
-    agent: "m9 3 2 6 6 2-6 2-2 6-2-6-6-2 6-2 2-6m10 11 1 3 3 1-3 1-1 3-1-3-3-1 3-1 1-3",
   };
   return (
     <svg
