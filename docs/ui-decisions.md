@@ -1,5 +1,11 @@
 # UI decisions
 
+- The application shell uses one reusable `ApplicationSidebar` with three vertical groups: Music, TV shows and Movies. A shared native `details` name keeps one group open. Music opens first. Each group header shows a chevron that turns when the group opens. In Chromium browsers a group slides open and closed. Other browsers open and close it without the slide. The slide is off when reduced motion is on.
+- Music holds Download, Recovery, Library scans, Artist photos and Decisions. TV shows and Movies each show Coming later until separate work adds them. Queue and Notifications stay in the header. Diagnostics, the Component library, System settings and Account are not groups. They always stay at the bottom. Download is marked only on the home, search, artist, album and request pages.
+- The collapse control stays at the top of the sidebar. It reduces the sidebar to icons. Group arrows stay visible, and screen readers keep the text. Controls keep accessible names and tooltips. The Component library is at `#/components` and shows the production sidebar component.
+- Header search identifies and applies the Music scope. Existing Music routes do not change.
+- The narrow shell starts with the icon rail and follows the window width. When expanded, it uses wrapped, accessible labels instead of clipped sidebar text. Sidebar targets keep 44px height.
+- Each media group is a card with its own colour: Music violet, TV shows amber, Movies coral. Each card uses the same outline and glow as the home header card, in its own colour. The open group has a shadow. Desktop rows are 32px high.
 - Body 13px, meta 12px, spacing 4/8/12/16.
 - Sidebar icons 20px in 32px targets (modern apps use 16 to 20px).
 - Headings: h1 clamp 25 to 40px, card titles 15px, h2 20px.

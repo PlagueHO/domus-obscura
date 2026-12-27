@@ -108,34 +108,21 @@ test("short mobile sidebar scrolls to the account control without shrinking targ
 }, testInfo) => {
   test.skip(testInfo.project.name !== "narrow", "Narrow sidebar checks");
   await page.setViewportSize({ width: 375, height: 480 });
-  await page.setContent(`
-    <style>${css}</style>
-    <div class="app-shell">
-      <header class="orbit"></header>
-      <nav class="sidebar" aria-label="Music navigation">
-        ${["Media", "Recovery", "Library scans", "Artist photos"]
-          .map(
-            (label) =>
-              `<a class="side-link" href="#${label.toLowerCase().replaceAll(" ", "-")}" aria-label="${label}"></a>`,
-          )
-          .join("")}
-        <div class="sidebar-utilities">
-          ${["Diagnostics", "Component library", "System settings"]
-            .map(
-              (label) =>
-                `<a class="side-link" href="#${label.toLowerCase().replaceAll(" ", "-")}" aria-label="${label}"></a>`,
-            )
-            .join("")}
-          <button class="side-link" aria-label="Account"></button>
-        </div>
-      </nav>
-      <main></main>
-    </div>
-  `);
-  await page.keyboard.press("Tab");
-  for (let index = 1; index < 8; index++) await page.keyboard.press("Tab");
+  await page.goto("/");
+  await page.addStyleTag({ content: css });
+  const application = page.locator(".application-sidebar");
+  await expect(application).toHaveAttribute("data-collapsed", "true");
+  for (const chevron of await application.locator(".sidebar-chevron").all()) {
+    await expect(chevron).toBeVisible();
+  }
+  const account = application.getByRole("button", { name: "Account", exact: true });
+  await application.getByRole("button", { name: "Expand sidebar" }).focus();
+  for (let index = 0; index < 20; index++) {
+    if (await account.evaluate((element) => element === document.activeElement)) break;
+    await page.keyboard.press("Tab");
+  }
 
-  const sidebar = await page.locator(".sidebar").evaluate((element) => {
+  const sidebar = await application.evaluate((element) => {
     const account = element.querySelector('[aria-label="Account"]')!;
     const sidebarBounds = element.getBoundingClientRect();
     const accountBounds = account.getBoundingClientRect();
@@ -144,10 +131,10 @@ test("short mobile sidebar scrolls to the account control without shrinking targ
       accountVisible:
         accountBounds.top >= sidebarBounds.top && accountBounds.bottom <= sidebarBounds.bottom,
       accountHeight: accountBounds.height,
-      controlHeights: Array.from(
-        element.querySelectorAll(".side-link"),
-        (control) => control.getBoundingClientRect().height,
-      ),
+      // Links in closed groups have no box.
+      controlHeights: Array.from(element.querySelectorAll(".side-link"))
+        .filter((control) => control.checkVisibility())
+        .map((control) => control.getBoundingClientRect().height),
       clientHeight: element.clientHeight,
       scrollHeight: element.scrollHeight,
       scrollTop: element.scrollTop,
@@ -155,11 +142,45 @@ test("short mobile sidebar scrolls to the account control without shrinking targ
   });
   expect(sidebar.accountFocused).toBe(true);
   expect(sidebar.accountVisible).toBe(true);
-  expect(sidebar.accountHeight).toBeGreaterThanOrEqual(55);
-  expect(sidebar.controlHeights).toHaveLength(8);
-  expect(sidebar.controlHeights.every((height) => height >= 55)).toBe(true);
+  expect(sidebar.accountHeight).toBeGreaterThanOrEqual(44);
+  // Three group headers, five Music links and four utilities.
+  expect(sidebar.controlHeights).toHaveLength(12);
+  expect(sidebar.controlHeights.every((height) => height >= 44)).toBe(true);
   expect(sidebar.scrollHeight).toBeGreaterThan(sidebar.clientHeight);
   expect(sidebar.scrollTop).toBeGreaterThan(0);
+});
+
+test("sidebar groups and collapse control work from the keyboard across widths", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "narrow", "Sets its own widths");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+  const sidebar = page.locator(".application-sidebar");
+  await expect(sidebar).toHaveAttribute("data-collapsed", "false");
+  await page.setViewportSize({ width: 375, height: 800 });
+  await expect(sidebar).toHaveAttribute("data-collapsed", "true");
+
+  await sidebar.getByRole("button", { name: "Expand sidebar" }).press("Enter");
+  await expect(sidebar.getByRole("button", { name: "Collapse sidebar" })).toBeFocused();
+  await expect(sidebar).toHaveAttribute("data-collapsed", "false");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
+
+  const music = sidebar.locator('summary[aria-label="Music"]');
+  const tv = sidebar.locator('summary[aria-label="TV shows"]');
+  const download = sidebar.getByRole("link", { name: "Download", exact: true });
+  await expect(download).toBeVisible();
+  await tv.press("Enter");
+  await expect(tv).toBeFocused();
+  await expect(sidebar.locator('details[data-tone="tv"]')).toHaveAttribute("open", "");
+  await expect(download).toBeHidden();
+  await music.press("Enter");
+  await expect(music).toBeFocused();
+  await expect(download).toBeVisible();
+  await expect(sidebar.locator("details[open]")).toHaveCount(1);
+
+  await sidebar.getByRole("button", { name: "Collapse sidebar" }).press("Enter");
+  await expect(sidebar.getByRole("button", { name: "Expand sidebar" })).toBeFocused();
 });
 
 test("the connected selection tray keeps its collapsed page clearance at 390px", async ({

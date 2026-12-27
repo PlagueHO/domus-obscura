@@ -59,6 +59,7 @@ import {
   QueuePage,
   groupJobs,
 } from "./components/Media";
+import { ApplicationSidebar, useSidebarCollapsed } from "./components/ApplicationSidebar";
 
 function isSettingsRoute(route: string) {
   return route === "/settings" || route.startsWith("/settings?");
@@ -171,12 +172,30 @@ function LibraryFolderNotifications() {
 function ComponentLibrary() {
   const [checked, setChecked] = useState(false);
   const [lossless, setLossless] = useState(true);
+  const [sidebarCollapsed, toggleSidebar] = useSidebarCollapsed();
+  const [accountOpen, setAccountOpen] = useState(false);
   return (
     <>
       <header className="page-heading">
         <h1>Component library</h1>
         <p>Shared production components. This page makes no service commands.</p>
       </header>
+      <Card title="Application sidebar">
+        <p>
+          Shared navigation with Music, TV shows and Movies groups. Open one group at a time, or
+          collapse the sidebar to icons.
+        </p>
+        <div className="application-sidebar-example">
+          <ApplicationSidebar
+            route="/components"
+            settingsOpen={false}
+            accountOpen={accountOpen}
+            onAccountToggle={() => setAccountOpen((open) => !open)}
+            collapsed={sidebarCollapsed}
+            onToggleCollapse={toggleSidebar}
+          />
+        </div>
+      </Card>
       <Card title="Actions and input states">
         <div className="actions">
           <Button>Primary action</Button>
@@ -471,7 +490,8 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
   const [term, setTerm] = useState("");
   const [recent, setRecent] = useState<string[]>([]);
   const [problemsOpen, setProblemsOpen] = useState(false);
-  const [utility, setUtility] = useState<"account" | "agent" | null>(null);
+  const [utility, setUtility] = useState<"account" | null>(null);
+  const [sidebarCollapsed, toggleSidebar] = useSidebarCollapsed();
   useEffect(() => {
     function close(event: KeyboardEvent) {
       if (event.key === "Escape") {
@@ -768,7 +788,7 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
         >
           <Icon name="search" />
           <label className="sr-only" htmlFor="music-search">
-            Search MusicBrainz artists and albums
+            Search Music artists and albums
           </label>
           <input
             id="music-search"
@@ -780,7 +800,7 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
             required
           />
           <span className="search-prompt" aria-hidden="true">
-            Search an artist or album to start a download
+            Search Music artists or albums
           </span>
           {term && (
             <Button
@@ -823,107 +843,23 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
             <Icon name="bell" />
             {problemCount > 0 && <span className="notification-dot" />}
           </Button>
-          <Button
-            variant="ghost"
-            className="icon-button"
-            aria-label="Future AI agent"
-            title="Future AI agent"
-            aria-expanded={utility === "agent"}
-            onClick={() => {
-              setUtility(utility === "agent" ? null : "agent");
-              setProblemsOpen(false);
-            }}
-          >
-            <Icon name="agent" />
-          </Button>
         </div>
       </header>
-      <nav className="sidebar" aria-label="Music navigation">
-        <a
-          href="#/"
-          className={`side-link ${!["settings", "recovery", "library-scans", "setup", "diagnostics", "artist-photos"].includes(section) ? "selected" : ""}`}
-          aria-label="Media"
-          title="Media"
-        >
-          <Icon name="music" />
-          <span className="sr-only">Media</span>
-        </a>
-        <a
-          href="#/recovery"
-          className={`side-link ${section === "recovery" ? "selected" : ""}`}
-          aria-label="Recovery"
-          title="Recovery"
-          aria-current={section === "recovery" ? "page" : undefined}
-        >
-          <Icon name="refresh" />
-          <span className="sr-only">Recovery</span>
-        </a>
-        <a
-          href="#/library-scans"
-          className={`side-link ${route === "/library-scans" ? "selected" : ""}`}
-          aria-label="Library scans"
-          title="Library scans"
-          aria-current={route === "/library-scans" ? "page" : undefined}
-        >
-          <Icon name="scan" />
-          <span className="sr-only">Library scans</span>
-        </a>
-        <a
-          href="#/artist-photos"
-          className={`side-link ${route === "/artist-photos" ? "selected" : ""}`}
-          aria-label="Artist photos"
-          title="Artist photos"
-          aria-current={route === "/artist-photos" ? "page" : undefined}
-        >
-          <Icon name="image" />
-          <span className="sr-only">Artist photos</span>
-        </a>
-        <div className="sidebar-utilities">
-          <a
-            className={`side-link ${route === "/diagnostics" ? "selected" : ""}`}
-            href="#/diagnostics"
-            aria-label="Diagnostics"
-            title="Diagnostics"
-            aria-current={route === "/diagnostics" ? "page" : undefined}
-          >
-            <Icon name="scan" />
-          </a>
-          <a
-            className="side-link"
-            href="#/components"
-            aria-label="Component library"
-            title="Component library"
-          >
-            <Icon name="inbox" />
-          </a>
-          <a
-            className={`side-link ${settingsOpen ? "selected" : ""}`}
-            href="#/settings"
-            aria-label="System settings"
-            title="System settings"
-            aria-haspopup="dialog"
-          >
-            <Icon name="settings" />
-          </a>
-          <Button
-            variant="ghost"
-            className="side-link"
-            aria-label="Account"
-            title="Account"
-            aria-expanded={utility === "account"}
-            onClick={() => {
-              setUtility(utility === "account" ? null : "account");
-              setProblemsOpen(false);
-            }}
-          >
-            <Icon name="account" />
-          </Button>
-        </div>
-      </nav>
+      <ApplicationSidebar
+        route={route}
+        settingsOpen={settingsOpen}
+        accountOpen={utility === "account"}
+        onAccountToggle={() => {
+          setUtility(utility === "account" ? null : "account");
+          setProblemsOpen(false);
+        }}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={toggleSidebar}
+      />
       <main id="main" tabIndex={-1}>
         <ProviderWaiting />
         <nav className="breadcrumbs" aria-label="Current location">
-          <a href="#/">Media</a>
+          <a href="#/">Music</a>
           <span aria-hidden="true"> · </span>
           <span>{sectionTitle}</span>
         </nav>
@@ -955,34 +891,19 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
           </aside>
         )}
         {utility && (
-          <aside
-            className="app-drawer"
-            aria-label={utility === "account" ? "Account" : "Future AI agent"}
-          >
+          <aside className="app-drawer" aria-label="Account">
             <div className="section-heading">
-              <h2>{utility === "account" ? "Account" : "AI agent (preview)"}</h2>
+              <h2>Account</h2>
               <Button variant="ghost" onClick={() => setUtility(null)}>
                 Close
               </Button>
             </div>
-            {utility === "account" ? (
-              <>
-                <p>Current browser identity</p>
-                <p className="identifier">{identity.object_id}</p>
-                <p className="muted">Shared-library policy is controlled in System settings.</p>
-                <a href="#/settings" onClick={() => setUtility(null)}>
-                  Open System settings
-                </a>
-              </>
-            ) : (
-              <>
-                <p>No model or agent is connected.</p>
-                <p className="muted">
-                  This saved design placeholder does not run commands or approve downloads. Runtime
-                  AI remains outside V1.
-                </p>
-              </>
-            )}
+            <p>Current browser identity</p>
+            <p className="identifier">{identity.object_id}</p>
+            <p className="muted">Shared-library policy is controlled in System settings.</p>
+            <a href="#/settings" onClick={() => setUtility(null)}>
+              Open System settings
+            </a>
           </aside>
         )}
         <Alert error={setup.error || local.error} />
