@@ -30,6 +30,18 @@ const entry: Entry = {
   scan_id: 1,
 };
 const refresh = vi.fn();
+const completeCoverage: LibraryCoverage = {
+  location_id: 1,
+  coverage: "complete",
+  observed_at: 1,
+  last_error: null,
+  metadata_files: 0,
+  metadata_issues: 0,
+  unobserved_files: 0,
+  folder_state: null,
+  folder_observed_at: null,
+  folder_error: null,
+};
 
 function render(
   locations: Location[],
@@ -37,8 +49,11 @@ function render(
   error?: Error,
   loading = false,
   route = "/library?view=folders",
+  coverage = { data: completeCoverage, error: undefined as Error | undefined },
 ) {
-  vi.mocked(useResource).mockReturnValue({ data, error, loading, refresh });
+  vi.mocked(useResource)
+    .mockReturnValueOnce({ data, error, loading, refresh })
+    .mockReturnValueOnce({ ...coverage, loading: false, refresh });
   return renderToStaticMarkup(<Library locations={locations} route={route} />);
 }
 
@@ -184,21 +199,45 @@ describe("read-only library", () => {
       [],
       undefined,
       false,
-      "/library?location=2&view=folders",
+      "/library?location=2&view=folders&folder=Not%20in%20the%20primary",
     );
     expect(markup).toContain("location=1");
     expect(markup).not.toContain("location=2");
+    expect(markup).not.toContain("Not in the primary");
     expect(markup).not.toContain("<select");
     expect(vi.mocked(useResource).mock.calls[0]?.[1]).toBe("1::0");
+  });
+
+  it("keeps the folder in a link to the current primary", () => {
+    const markup = render(
+      [root],
+      [],
+      undefined,
+      false,
+      "/library?location=1&view=folders&folder=Artist",
+    );
+    expect(markup).toContain(">Artist</button>");
+    expect(vi.mocked(useResource).mock.calls[0]?.[1]).toBe("1:Artist:0");
+    expect(vi.mocked(useResource).mock.calls[1]?.[1]).toBe("1:Artist");
   });
 
   it("shows bounded index entries and keeps confirmed absence distinct", () => {
     const markup = render(
       [root],
-      [entry, { ...entry, id: 2, relative_path: "Artist/Track.mp3", kind: "file", present: false }],
+      [
+        entry,
+        { ...entry, id: 2, relative_path: "Artist/Track.mp3", kind: "file", present: false },
+        { ...entry, id: 3, relative_path: "Artist/Shortcut", kind: "unsafe_link" },
+        { ...entry, id: 4, relative_path: "Artist/Other entry", kind: "other" },
+      ],
     );
     expect(markup).toContain(">Album</button>");
     expect(markup).toContain(">Track.mp3</a>");
+    expect(markup).toContain("<span>Shortcut</span>");
+    expect(markup).toContain(">Unsafe link</span>");
+    expect(markup).toContain("<span>Other entry</span>");
+    expect(markup).toContain(">Other</span>");
+    expect(markup).not.toMatch(/entry=[34]/);
     expect(markup).toContain("Not present in last complete observation");
     expect(markup).not.toContain("No indexed entries");
     expect(markup).not.toContain("Delete");
@@ -217,15 +256,26 @@ describe("read-only library", () => {
   });
 
   it("warns about an incomplete or failed scan without showing scan details", () => {
-    const markup = render(
-      [{ ...root, coverage: "unknown", observed_at: null, last_error: "Drive unavailable" }],
-      [],
-    );
+    const markup = render([root], [], undefined, false, undefined, {
+      data: {
+        ...completeCoverage,
+        coverage: "unknown",
+        observed_at: null,
+        last_error: "Drive unavailable",
+      },
+      error: undefined,
+    });
     expect(markup).toContain("The last scan is incomplete or had a problem");
     expect(markup).toContain('href="#/library-scans"');
     expect(markup).not.toContain("Drive unavailable");
     const complete = render([root], []);
     expect(complete).not.toContain("had a problem");
     expect(complete).not.toContain("Saved location coverage");
+    const failed = render([root], [], undefined, false, undefined, {
+      data: { ...completeCoverage, coverage: "unknown", observed_at: null },
+      error: new Error("Coverage read failed"),
+    });
+    expect(failed).toContain("Saved scan status is unavailable");
+    expect(failed).not.toContain("The last scan is incomplete or had a problem");
   });
 });

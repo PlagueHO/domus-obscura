@@ -13,7 +13,7 @@ use crate::domain::{
 };
 use crate::domain::{LibraryPath, OutputSettings, Page};
 use crate::{Error, Result};
-use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, Request, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, MatchedPath, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -65,6 +65,7 @@ struct Shared {
     system_settings_read_only: bool,
     backend_configuration: Option<Arc<super::server::configuration::ConfigurationService>>,
     request_slots: Semaphore,
+    preview_request_slots: Semaphore,
     recovery_slots: Arc<Semaphore>,
     folder_slots: Arc<Semaphore>,
     library_check_slots: Arc<Semaphore>,
@@ -376,6 +377,7 @@ impl Api {
             system_settings_read_only: false,
             backend_configuration: None,
             request_slots: Semaphore::new(32),
+            preview_request_slots: Semaphore::new(32),
             recovery_slots: Arc::new(Semaphore::new(1)),
             folder_slots: Arc::new(Semaphore::new(2)),
             library_check_slots: Arc::new(Semaphore::new(4)),
@@ -576,6 +578,7 @@ impl Api {
             )
             .route("/api/locations/{id}/library/summary", get(library_summary))
             .route("/api/locations/{id}/library/letters", get(library_letters))
+            .route("/api/locations/{id}/library/index", get(library_index))
             .route("/api/locations/{id}/library/albums", get(library_albums))
             .route(
                 "/api/locations/{id}/library/albums/{album}",
@@ -584,6 +587,10 @@ impl Api {
             .route(
                 "/api/locations/{id}/library/albums/{album}/files",
                 get(library_album_files),
+            )
+            .route(
+                "/api/locations/{id}/library/albums/{album}/tracks",
+                get(library_album_tracks),
             )
             .route(
                 "/api/locations/{id}/library/albums/{album}/assets",
@@ -1304,14 +1311,21 @@ async fn prepare_catalog_plans(
 }
 
 async fn security(State(api): State<Api>, request: Request, next: Next) -> Response {
+    let route = request.extensions().get::<MatchedPath>();
     #[cfg(feature = "development-aspire")]
     let trace = api.0.development_telemetry.as_ref().and_then(|telemetry| {
-        request
-            .extensions()
-            .get::<axum::extract::MatchedPath>()
+        route
             .filter(|route| route.as_str().starts_with("/api/"))
             .map(|route| telemetry.begin(request.method(), route.as_str()))
     });
+    // Cover grids may queue for the preview processor without using regular API slots.
+    let request_slots = if route
+        .is_some_and(|route| route.as_str() == "/api/locations/{id}/library/files/{entry}/preview")
+    {
+        &api.0.preview_request_slots
+    } else {
+        &api.0.request_slots
+    };
     let timeout = if matches!(
         request.uri().path(),
         "/api/local/source-search" | "/api/local/source-folder"
@@ -1322,7 +1336,7 @@ async fn security(State(api): State<Api>, request: Request, next: Next) -> Respo
     };
     let mut response = match check_request(&api, &request) {
         Err(error) => error.into_response(),
-        Ok(()) => match api.0.request_slots.try_acquire() {
+        Ok(()) => match request_slots.try_acquire() {
             Err(_) => ApiError::new(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "server is busy; retry later",

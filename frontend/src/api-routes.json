@@ -33,11 +33,17 @@
     { "method": "GET", "path": "/api/locations/{id}/library/search/tracks", "domain": "library" },
     { "method": "GET", "path": "/api/locations/{id}/library/summary", "domain": "library" },
     { "method": "GET", "path": "/api/locations/{id}/library/letters", "domain": "library" },
+    { "method": "GET", "path": "/api/locations/{id}/library/index", "domain": "library" },
     { "method": "GET", "path": "/api/locations/{id}/library/albums", "domain": "library" },
     { "method": "GET", "path": "/api/locations/{id}/library/albums/{album}", "domain": "library" },
     {
       "method": "GET",
       "path": "/api/locations/{id}/library/albums/{album}/files",
+      "domain": "library"
+    },
+    {
+      "method": "GET",
+      "path": "/api/locations/{id}/library/albums/{album}/tracks",
       "domain": "library"
     },
     {

@@ -4,6 +4,7 @@ import type { LibraryArtist } from "../src/generated/LibraryArtist";
 import type { LibraryFile } from "../src/generated/LibraryFile";
 import type { LibraryCoverage } from "../src/generated/LibraryCoverage";
 import type { LibraryRefresh } from "../src/generated/LibraryRefresh";
+import type { LibraryTrackPage } from "../src/generated/LibraryTrackPage";
 import type { WorkerRequest } from "../src/generated/WorkerRequest";
 import { query, request } from "./api";
 import { useCommand, useResource } from "./hooks";
@@ -25,18 +26,21 @@ function duration(milliseconds: number | null): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-/** Shows nothing after a good scan. The Library scans page has the details. */
 export function ScanStatus({
   coverage,
 }: {
-  coverage: Pick<LibraryCoverage, "coverage" | "observed_at" | "last_error">;
+  coverage: Pick<LibraryCoverage, "coverage" | "observed_at" | "last_error"> &
+    Partial<Pick<LibraryCoverage, "unobserved_files">>;
 }) {
-  if (coverage.coverage === "complete" && coverage.observed_at !== null && !coverage.last_error)
-    return null;
+  const complete =
+    coverage.coverage === "complete" && coverage.observed_at !== null && !coverage.last_error;
+  if (complete && (coverage.unobserved_files ?? 0) <= 0) return null;
   return (
     <p className="warning">
-      The last scan is incomplete or had a problem. Some music can be missing here.{" "}
-      <a href="#/library-scans">Check Library scans</a>
+      {complete
+        ? "Some files do not have current music details."
+        : "The last scan is incomplete or had a problem."}{" "}
+      Some music can be missing here. <a href="#/library-scans">Check Library scans</a>
     </p>
   );
 }
@@ -269,15 +273,6 @@ export function LibraryFileDetails({
   );
 }
 
-// Disc, then track; a tag such as "3/12" sorts by its first number.
-function order(left: LibraryFile, right: LibraryFile): number {
-  const number = (tag: string | null, missing: number) => parseInt(tag ?? "", 10) || missing;
-  return (
-    number(left.metadata.tags.disc, 1) - number(right.metadata.tags.disc, 1) ||
-    number(left.metadata.tags.track, 999) - number(right.metadata.tags.track, 999)
-  );
-}
-
 function FilePage({
   location,
   album,
@@ -289,16 +284,22 @@ function FilePage({
   assets?: boolean;
   revision: number;
 }) {
-  const [pages, setPages] = useState([0]);
-  const after = pages.at(-1) ?? 0;
-  const result = useResource(
-    (signal) =>
-      request<LibraryFile[]>(
-        `/api/locations/${location}/library/albums/${album}/${assets ? "assets" : "files"}?${query({ after, limit: 50 })}`,
-        { signal },
-      ),
-    `${location}:${album}:${assets}:${after}:${revision}`,
-  );
+  const [pages, setPages] = useState<(string | undefined)[]>([undefined]);
+  const cursor = pages.at(-1);
+  const result = useResource(async (signal): Promise<LibraryTrackPage> => {
+    const url = `/api/locations/${location}/library/albums/${album}`;
+    if (!assets)
+      return request(`${url}/tracks?${query(cursor ? { cursor, limit: 50 } : { limit: 50 })}`, {
+        signal,
+      });
+    const items = await request<LibraryFile[]>(
+      `${url}/assets?${query({ after: cursor ?? "0", limit: 50 })}`,
+      { signal },
+    );
+    const last = items.at(-1);
+    return { items, next: items.length === 50 && last ? String(last.id) : null };
+  }, `${location}:${album}:${assets}:${cursor}:${revision}`);
+  const next = result.data?.next;
   return (
     <>
       <Alert error={result.error} />
@@ -307,7 +308,7 @@ function FilePage({
         <p className="warning">Showing an older saved file list.</p>
       )}
       {assets ? (
-        result.data?.map((file) => (
+        result.data?.items.map((file) => (
           <div className="list-row" key={file.id}>
             <a href={libraryLink(location, { view: "file", entry: file.id })}>
               {file.relative_path}
@@ -317,8 +318,7 @@ function FilePage({
         ))
       ) : (
         <ol className="folder-list">
-          {/* shortcut: sorts one page of 50; albums with more songs need server order. */}
-          {result.data?.toSorted(order).map((file) => (
+          {result.data?.items.map((file) => (
             <li className="list-row" key={file.id}>
               <span className="song-number">
                 {parseInt(file.metadata.tags.track ?? "", 10) || "-"}
@@ -334,18 +334,14 @@ function FilePage({
           ))}
         </ol>
       )}
-      {!result.loading && !result.error && result.data?.length === 0 && (
+      {!result.loading && !result.error && result.data?.items.length === 0 && (
         <Empty>No indexed files on this page.</Empty>
       )}
-      {(pages.length > 1 || result.data?.length === 50) && (
+      {(pages.length > 1 || next) && (
         <Pager
           busy={result.loading || Boolean(result.error)}
           previous={pages.length > 1 ? () => setPages(pages.slice(0, -1)) : undefined}
-          next={
-            result.data?.length === 50
-              ? () => setPages([...pages, result.data?.at(-1)?.id ?? after])
-              : undefined
-          }
+          next={next ? () => setPages([...pages, next]) : undefined}
         />
       )}
     </>
@@ -437,7 +433,7 @@ export function LibraryBrowser({
               · {songCount(current.file_count)}
             </p>
             <div className="actions">
-              <a href={`#/search?${query({ q: `${current.artist} ${current.title}` })}`}>
+              <a href={`#/search?${query({ q: current.title })}`}>
                 Find this album in Music catalog
               </a>
               <a href={libraryLink(location, { view: "folders", folder: current.folder })}>

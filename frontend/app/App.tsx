@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { SessionIdentity } from "../src/generated/SessionIdentity";
 import type { Location } from "../src/generated/Location";
 import type { SettingsVersion } from "../src/generated/SettingsVersion";
@@ -74,7 +74,8 @@ function useRoute() {
       window.history.replaceState(null, "", "#/settings");
       current = "/settings";
     }
-    return { current, page: isSettingsRoute(current) ? "/" : current };
+    const page = isSettingsRoute(current) ? "/" : current;
+    return { current, page, pageKey: 0 };
   });
   useEffect(() => {
     function change() {
@@ -83,18 +84,25 @@ function useRoute() {
         window.history.replaceState(null, "", "#/settings");
         current = "/settings";
       }
-      setRoute((previous) => ({
-        current,
-        page: isSettingsRoute(current) ? previous.page : current,
-      }));
+      setRoute((previous) =>
+        isSettingsRoute(current) || current === previous.page
+          ? { ...previous, current }
+          : { current, page: current, pageKey: previous.pageKey + 1 },
+      );
     }
     window.addEventListener("hashchange", change);
     return () => window.removeEventListener("hashchange", change);
   }, []);
   useEffect(() => {
     window.scrollTo(0, 0);
-  }, [route.page]);
-  return route;
+  }, [route.pageKey]);
+  const replacePage = useCallback((expected: string, next: string) => {
+    if (window.location.hash !== `#${expected}`) return;
+    window.history.replaceState(window.history.state, "", `#${next}`);
+    // Keep the mounted page and its input state when Explore saves its query.
+    setRoute((previous) => ({ ...previous, current: next, page: next }));
+  }, []);
+  return { ...route, replacePage };
 }
 
 function SettingsDialog({
@@ -525,7 +533,7 @@ export function App() {
 
 function ConnectedApp({ identity }: { identity: SessionIdentity }) {
   const selection = useAlbumSelection();
-  const { current, page: route } = useRoute();
+  const { current, page: route, pageKey, replacePage } = useRoute();
   const [artistPhotoRevision, setArtistPhotoRevision] = useState(0);
   const setup = useResource(async (signal) => {
     const [locations, settings, settingsPolicy, librarySetup] = await Promise.all([
@@ -770,8 +778,20 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
     page =
       setup.loading && !setup.data ? (
         <LoadingState label="Opening your library…" />
+      ) : setup.error && !locations.some((location) => location.kind === "main") ? (
+        <>
+          <header className="page-heading">
+            <h1>Your Music library</h1>
+          </header>
+          <EmptyState
+            title="Library setup is unavailable"
+            action={<Button onClick={setup.refresh}>Retry</Button>}
+          >
+            We could not check which library is configured.
+          </EmptyState>
+        </>
       ) : (
-        <Library locations={locations} route={route} />
+        <Library locations={locations} route={route} pageKey={pageKey} replacePage={replacePage} />
       );
   } else if (route === "/components") {
     page = <ComponentLibrary />;

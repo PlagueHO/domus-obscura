@@ -2028,6 +2028,7 @@ code {
   flex-wrap: nowrap;
   overflow-x: auto;
   scrollbar-width: none;
+  scroll-behavior: smooth;
   scroll-snap-type: x proximity;
   scroll-padding-inline: var(--space-2);
   margin: 0;

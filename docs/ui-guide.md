@@ -29,7 +29,7 @@ Rules for every screen in `frontend/app`. Adapted from the M365 app-ui-starter p
 - Page: heading, description, then cards.
 - Shelf: a sideways row of cards with a title, an icon and an optional link. Its looks are `open`, `wash`, `ledge` and `spotlight`. Its tones are violet, coral and amber. Use it for browsing covers, not for forms or status. It has no header band. Set `wrap` to use rows instead of a sideways track.
 - AlbumCard looks are Sleeve (default), Poster and Stack. ArtistCard looks are Portrait (default), Banner and Chip. Each has small, medium and large sizes. Use `ledge` shelves only with medium Sleeve cards.
-- Letter index: a long name list in first-letter groups with a letter selector on the right. The selector stays visible during scrolling and disables letters with no items. Use it for All artists and All albums only.
+- Letter index: a long name list in first-letter groups with a letter selector on the right. The selector stays visible during scrolling and disables letters with no items. Resolve letter jumps, group counts and rows from the same saved-index read. Use it for All artists and All albums only.
 - HeaderCard: title, optional actions, optional body. Header-only when no children.
 - HeaderIconAction: a compact, outlined header control with a tooltip and accessible name. Use a link for navigation and a button for commands.
 - Subcard: a compact header and optional action inside a parent card. Use compact text buttons or `HeaderIconAction` in its header. Keep headers at least as tall as one with an icon action, including when there are no actions. Use CompactTable for dense rows with aligned columns and one shared outline.

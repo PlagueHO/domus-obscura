@@ -89,6 +89,27 @@ pub(super) async fn library_letters(
     ))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct LibraryIndexQuery {
+    kind: LibraryIndexKind,
+    offset: Option<i64>,
+    letter: Option<String>,
+    limit: Option<u16>,
+}
+
+pub(super) async fn library_index(
+    State(api): State<Api>,
+    Path(id): Path<i64>,
+    Query(q): Query<LibraryIndexQuery>,
+) -> ApiResult<Json<LibraryIndexPage>> {
+    let page = Page::new(q.offset.unwrap_or_default(), q.limit.unwrap_or(50))?;
+    Ok(Json(
+        api.database(move |store| store.library_index(id, q.kind, page, q.letter.as_deref()))
+            .await?,
+    ))
+}
+
 pub(super) async fn library_summary(
     State(api): State<Api>,
     Path(id): Path<i64>,
@@ -169,6 +190,26 @@ pub(super) async fn library_album_files(
     Ok(Json(
         api.database(move |store| store.library_album_files(id, album, page))
             .await?,
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct LibraryTrackQuery {
+    cursor: Option<String>,
+    limit: Option<u16>,
+}
+
+pub(super) async fn library_album_tracks(
+    State(api): State<Api>,
+    Path((id, album)): Path<(i64, i64)>,
+    Query(q): Query<LibraryTrackQuery>,
+) -> ApiResult<Json<LibraryTrackPage>> {
+    Ok(Json(
+        api.database(move |store| {
+            store.library_album_tracks(id, album, q.cursor.as_deref(), q.limit.unwrap_or(50))
+        })
+        .await?,
     ))
 }
 
@@ -421,6 +462,44 @@ mod tests {
                 if read_only { 0 } else { 1 }
             );
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn library_api_preview_queue_leaves_room_for_album_reads() -> TestResult {
+        let state = super::super::super::permissions::private_test_directory()?;
+        let media = state.path().join("media");
+        std::fs::create_dir(&media)?;
+        let store = Store::open(&state.path().join("state.db"))?;
+        let location = crate::application::add_location(&store, &media, "main")?;
+        let api = Api::development("https://localhost:8443", store)?;
+        let router = api.router();
+        let _processor = api.0.preview_slot.acquire().await?;
+        let path = format!("/api/locations/{location}/library/files/1/preview");
+        let mut waiting = Vec::new();
+        for _ in 0..32 {
+            let mut preview = Box::pin(router.clone().oneshot(request(&path, None, false)?));
+            assert!(futures_util::poll!(&mut preview).is_pending());
+            waiting.push(preview);
+        }
+
+        assert_eq!(
+            router
+                .clone()
+                .oneshot(request(
+                    &format!("/api/locations/{location}/library/albums"),
+                    None,
+                    false,
+                )?)
+                .await?
+                .status(),
+            StatusCode::OK
+        );
+        let mut excess = Box::pin(router.oneshot(request(&path, None, false)?));
+        let std::task::Poll::Ready(response) = futures_util::poll!(&mut excess) else {
+            panic!("excess previews must not wait for the processor");
+        };
+        assert_eq!(response?.status(), StatusCode::SERVICE_UNAVAILABLE);
         Ok(())
     }
 

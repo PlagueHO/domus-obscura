@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Entry } from "../src/generated/Entry";
 import type { Location } from "../src/generated/Location";
 import type { LibraryAlbum } from "../src/generated/LibraryAlbum";
@@ -87,9 +87,13 @@ const views = ["explore", "artists", "albums", "folders"];
 export function Library({
   locations,
   route = "/library",
+  pageKey,
+  replacePage,
 }: {
   locations: Location[];
   route?: string;
+  pageKey?: number;
+  replacePage?: (expected: string, next: string) => void;
 }) {
   const params = new URLSearchParams(route.split("?")[1]);
   // A backup is an exact copy of the primary library, so only the primary library is browsed.
@@ -114,6 +118,7 @@ export function Library({
     );
   }
   const view = params.get("view") ?? "explore";
+  const linkedLocation = params.get("location");
   return (
     <>
       <nav className="library-tabs" aria-label="Library views">
@@ -129,12 +134,22 @@ export function Library({
       </nav>
       {view === "folders" ? (
         <LibraryFolders
-          key={route}
+          key={`${location.id}:${route}`}
           location={location}
-          initialFolder={params.get("folder") ?? ""}
+          initialFolder={
+            linkedLocation === null || linkedLocation === String(location.id)
+              ? (params.get("folder") ?? "")
+              : ""
+          }
         />
       ) : view === "explore" ? (
-        <LibraryExplorer key={route} location={location.id} term={params.get("q") ?? ""} />
+        <LibraryExplorer
+          key={`${location.id}:${pageKey ?? route}`}
+          location={location.id}
+          term={params.get("q") ?? ""}
+          route={route}
+          replacePage={replacePage}
+        />
       ) : (
         <LibraryBrowser
           key={route}
@@ -218,6 +233,7 @@ function SearchGroup<T extends { id: number }>({
   title,
   search,
   items,
+  loading,
   pages,
   setPages,
   children,
@@ -225,39 +241,58 @@ function SearchGroup<T extends { id: number }>({
   title: string;
   search: string;
   items: T[] | undefined;
+  loading: boolean;
   pages: number[];
   setPages: (pages: number[]) => void;
   children: React.ReactNode;
 }) {
+  const results = useRef<HTMLDivElement>(null);
+  const changePage = (next: number[]) => {
+    results.current?.focus();
+    setPages(next);
+  };
   return (
     <HeaderCard
       region
       title={title}
       actions={<a href={`#/search?${query({ q: search })}`}>Find in Music catalog</a>}
     >
-      {children}
-      {items?.length === 0 && <Empty>No {title.toLowerCase()} match.</Empty>}
-      {(pages.length > 1 || items?.length === 20) && (
-        <Pager
-          previous={pages.length > 1 ? () => setPages(pages.slice(0, -1)) : undefined}
-          next={
-            items?.length === 20
-              ? () => setPages([...pages, items.at(-1)?.id ?? pages.at(-1) ?? 0])
-              : undefined
-          }
-        />
-      )}
+      <div
+        ref={results}
+        role="group"
+        aria-label={`${title} results`}
+        aria-busy={loading}
+        tabIndex={-1}
+      >
+        {children}
+        {items?.length === 0 && <Empty>No {title.toLowerCase()} match.</Empty>}
+      </div>
+      <Pager
+        busy={loading || !items}
+        previous={pages.length > 1 ? () => changePage(pages.slice(0, -1)) : undefined}
+        next={items?.length === 20 ? () => changePage([...pages, items.at(-1)!.id]) : undefined}
+      />
     </HeaderCard>
   );
 }
 
-function LibraryExplorer({ location, term: initial }: { location: number; term: string }) {
+function LibraryExplorer({
+  location,
+  term: initial,
+  route,
+  replacePage,
+}: {
+  location: number;
+  term: string;
+  route: string;
+  replacePage: ((expected: string, next: string) => void) | undefined;
+}) {
   const [term, setTerm] = useState(initial);
   const [search, setSearch] = useState(term.trim());
   const [artistPages, setArtistPages] = useState([0]);
   const [albumPages, setAlbumPages] = useState([0]);
   const [trackPages, setTrackPages] = useState([0]);
-  const [debouncing, setDebouncing] = useState(false);
+  const debouncing = term.trim() !== search;
   const summary = useResource(
     (signal) => request<LibrarySummary>(`/api/locations/${location}/library/summary`, { signal }),
     String(location),
@@ -268,20 +303,20 @@ function LibraryExplorer({ location, term: initial }: { location: number; term: 
   );
   useEffect(() => {
     const next = term.trim();
-    if (next === search) {
-      setDebouncing(false);
-      return;
-    }
-    setDebouncing(true);
+    if (next === search) return;
     const timer = setTimeout(() => {
+      const params = new URLSearchParams(route.split("?")[1]);
+      if (next) params.set("q", next);
+      else params.delete("q");
+      const suffix = params.toString();
+      replacePage?.(route, suffix ? `/library?${suffix}` : "/library");
       setSearch(next);
       setArtistPages([0]);
       setAlbumPages([0]);
       setTrackPages([0]);
-      setDebouncing(false);
     }, 250);
     return () => clearTimeout(timer);
-  }, [term, search]);
+  }, [term, search, route, replacePage]);
   const find = <T,>(kind: "artists" | "albums" | "tracks", after: number) =>
     [
       (signal: AbortSignal) =>
@@ -298,9 +333,9 @@ function LibraryExplorer({ location, term: initial }: { location: number; term: 
   const tracks = useResource(...find<LibraryFile>("tracks", trackPages.at(-1) ?? 0));
   const busy = debouncing || artists.loading || albums.loading || tracks.loading;
   const failed = artists.error || albums.error || tracks.error;
-  const currentArtists = busy || artists.error ? undefined : artists.data;
-  const currentAlbums = busy || albums.error ? undefined : albums.data;
-  const currentTracks = busy || tracks.error ? undefined : tracks.data;
+  const currentArtists = debouncing || artists.loading || artists.error ? undefined : artists.data;
+  const currentAlbums = debouncing || albums.loading || albums.error ? undefined : albums.data;
+  const currentTracks = debouncing || tracks.loading || tracks.error ? undefined : tracks.data;
   const counts = summary.loading || summary.error ? undefined : summary.data;
   const covers = (counts?.recent_albums ?? [])
     .flatMap((album) => (album.cover === null ? [] : [coverUrl(location, album.cover)]))
@@ -359,8 +394,7 @@ function LibraryExplorer({ location, term: initial }: { location: number; term: 
         <>
           <Alert error={failed} />
           <p className="warning">
-            Search results are unavailable or stale. Select Refresh before using them as current
-            information.
+            Some search results are unavailable. Select Refresh to try again.
           </p>
         </>
       )}
@@ -373,7 +407,7 @@ function LibraryExplorer({ location, term: initial }: { location: number; term: 
           )}
         </>
       )}
-      {search && !busy && !failed && (
+      {search && (
         <>
           <p className="muted">
             Names must start with your words. No match does not prove that music is absent.
@@ -382,6 +416,7 @@ function LibraryExplorer({ location, term: initial }: { location: number; term: 
             title="Artists"
             search={search}
             items={currentArtists}
+            loading={debouncing || artists.loading}
             pages={artistPages}
             setPages={setArtistPages}
           >
@@ -395,6 +430,7 @@ function LibraryExplorer({ location, term: initial }: { location: number; term: 
             title="Albums"
             search={search}
             items={currentAlbums}
+            loading={debouncing || albums.loading}
             pages={albumPages}
             setPages={setAlbumPages}
           >
@@ -406,6 +442,7 @@ function LibraryExplorer({ location, term: initial }: { location: number; term: 
             title="Songs"
             search={search}
             items={currentTracks}
+            loading={debouncing || tracks.loading}
             pages={trackPages}
             setPages={setTrackPages}
           >
@@ -452,6 +489,14 @@ function LibraryFolders({
       ),
     `${location.id}:${folder}:${after}`,
   );
+  const coverage = useResource(
+    (signal) =>
+      request<LibraryCoverage>(
+        `/api/locations/${location.id}/library/coverage?${query({ folder })}`,
+        { signal },
+      ),
+    `${location.id}:${folder}`,
+  );
   const open = (path: string) => setView({ folder: path, pages: [0] });
   const page = (next: number[]) => setView({ folder, pages: next });
   const parts = folder ? folder.split("/") : [];
@@ -459,11 +504,26 @@ function LibraryFolders({
     <>
       <header className="page-heading">
         <h1>Folders</h1>
-        <Button variant="secondary" disabled={entries.loading} onClick={entries.refresh}>
+        <Button
+          variant="secondary"
+          disabled={entries.loading || coverage.loading}
+          onClick={() => {
+            entries.refresh();
+            coverage.refresh();
+          }}
+        >
           Refresh
         </Button>
       </header>
-      <ScanStatus coverage={location} />
+      {coverage.loading ? (
+        <LoadingState label="Reading saved scan status…" />
+      ) : coverage.error || !coverage.data ? (
+        <p role="status" className="warning">
+          Saved scan status is unavailable. Select Refresh to try again.
+        </p>
+      ) : (
+        <ScanStatus coverage={coverage.data} />
+      )}
       <HeaderCard title="Folder contents">
         <nav className="folder-path" aria-label="Folder path">
           <Button variant="ghost" disabled={!folder} onClick={() => open("")}>
@@ -500,13 +560,24 @@ function LibraryFolders({
                   <Button variant="ghost" onClick={() => open(entry.relative_path)}>
                     {entryName(entry.relative_path)}
                   </Button>
-                ) : (
+                ) : entry.kind === "file" ? (
                   <a href={libraryLink(location.id, { view: "file", entry: entry.id })}>
                     {entryName(entry.relative_path)}
                   </a>
+                ) : (
+                  <span>{entryName(entry.relative_path)}</span>
                 )}
               </div>
               <span className="muted">
+                {entry.kind !== "file" && entry.kind !== "directory" && (
+                  <Badge>
+                    {entry.kind === "unsafe_link"
+                      ? "Unsafe link"
+                      : entry.kind === "other"
+                        ? "Other"
+                        : entry.kind}
+                  </Badge>
+                )}
                 {entry.size === null ? "" : fileSize(entry.size)}
                 {!entry.present && <Badge>Not present in last complete observation</Badge>}
               </span>

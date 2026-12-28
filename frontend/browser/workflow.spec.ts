@@ -484,6 +484,9 @@ test("search, persistent multi-selection and separate approvals publish generate
   await page.getByRole("button", { name: "B", exact: true }).click();
   await expect(page.locator("#library-letter-B")).toBeFocused();
   await page.getByRole("link", { name: /^Browser Artist \d+ songs?$/ }).click();
+  await expect(page.getByRole("heading", { name: "Browser Artist", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Refresh", exact: true })).toBeEnabled();
+  await expect(page.getByRole("alert")).toHaveCount(0);
   await page.locator(".media-grid a").filter({ hasText: "Browser Album 1" }).click();
   await expect(page.getByRole("heading", { name: "Browser Album 1", exact: true })).toBeVisible();
   await page.getByRole("link", { name: "Generated Track", exact: true }).click();

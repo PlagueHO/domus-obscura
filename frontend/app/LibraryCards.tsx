@@ -170,7 +170,7 @@ export function Shelf({
     return () => observer.disconnect();
   }, [children]);
   const scroll = (direction: number) =>
-    track.current?.scrollBy({ left: direction * track.current.clientWidth, behavior: "smooth" });
+    track.current?.scrollBy({ left: direction * track.current.clientWidth });
   return (
     <section
       className={`shelf shelf-${look} tone-${tone}${wrap ? " shelf-wrap" : ""}`}

@@ -68,6 +68,28 @@ pub struct LibraryLetters {
     pub albums: Vec<LibraryLetter>,
 }
 
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LibraryIndexKind {
+    Artists,
+    Albums,
+}
+
+#[derive(Debug, Serialize, ts_rs::TS)]
+#[serde(untagged)]
+pub enum LibraryIndexItem {
+    Artist(LibraryArtist),
+    Album(LibraryAlbum),
+}
+
+/// Letter counts, effective page offset and rows from the same saved-index snapshot.
+#[derive(Debug, Serialize, ts_rs::TS)]
+pub struct LibraryIndexPage {
+    pub letters: Vec<LibraryLetter>,
+    pub offset: i64,
+    pub items: Vec<LibraryIndexItem>,
+}
+
 /// Counts and first-found items for one location. "Recent" means first indexed by Domus.
 #[derive(Debug, Serialize, ts_rs::TS)]
 pub struct LibrarySummary {
@@ -86,6 +108,12 @@ pub struct LibraryFile {
     pub scan_id: i64,
     pub observed_at: Option<i64>,
     pub metadata: LibraryMetadata,
+}
+
+#[derive(Debug, Serialize, ts_rs::TS)]
+pub struct LibraryTrackPage {
+    pub items: Vec<LibraryFile>,
+    pub next: Option<String>,
 }
 
 #[derive(Debug, Serialize, ts_rs::TS)]

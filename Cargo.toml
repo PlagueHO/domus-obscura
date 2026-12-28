@@ -13,7 +13,7 @@ rust-version = "1.99.1"
 publish = false
 
 [workspace.dependencies]
-axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio"] }
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "matched-path", "query", "tokio"] }
 axum-server = { version = "0.8.0", features = ["tls-rustls-no-provider"] }
 cap-fs-ext = "4.0.3"
 cap-std = "4.0.3"

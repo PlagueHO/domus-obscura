@@ -242,6 +242,8 @@ Local JPEG preview requires the indexed location/file binding, unchanged native
 identity, size and high-resolution modification evidence. Reuse strict bounded
 image processing; never serve original bytes or open arbitrary asset paths.
 Do not extract embedded covers or infer artwork approval from a preview.
+Preview requests have their own bounded queue. Excess requests receive HTTP 503
+without using regular API request slots.
 
 ## Commands
 

@@ -2,8 +2,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useResource } from "./hooks";
-import { LibraryBrowser, LibraryFileDetails, FolderRefresh } from "./LibraryBrowse";
-import { clampPageOffset, groupByLetter } from "./LibraryIndex";
+import { LibraryBrowser, LibraryFileDetails, FolderRefresh, ScanStatus } from "./LibraryBrowse";
+import { groupByLetter } from "./LibraryIndex";
 import { LocalMatches } from "./LocalMatches";
 import type { Location } from "../src/generated/Location";
 
@@ -44,7 +44,10 @@ function resource(data: unknown, error?: Error, loading = false) {
 beforeEach(() => vi.mocked(useResource).mockReset());
 
 describe("indexed Library evidence", () => {
-  const letters = (count: number) => ({ artists: [], albums: [{ letter: "A", count }] });
+  it("does not warn when complete coverage reports no files without current details", () => {
+    const observed = { ...coverage, ...root, unobserved_files: 0 };
+    expect(renderToStaticMarkup(<ScanStatus coverage={observed} />)).toBe("");
+  });
 
   it("keeps duplicate album folders visible and links local identifiers", () => {
     vi.mocked(useResource)
@@ -52,12 +55,15 @@ describe("indexed Library evidence", () => {
       .mockReturnValueOnce(resource(undefined))
       .mockReturnValueOnce(resource(undefined))
       .mockReturnValueOnce(resource(coverage))
-      .mockReturnValueOnce(resource(letters(2)))
       .mockReturnValueOnce(
-        resource([
-          { id: 10, title: "Album", artist: "Artist", folder: "original", file_count: 2 },
-          { id: 11, title: "Album", artist: "Artist", folder: "other", file_count: 3 },
-        ]),
+        resource({
+          letters: [{ letter: "A", count: 2 }],
+          offset: 0,
+          items: [
+            { id: 10, title: "Album", artist: "Artist", folder: "original", file_count: 2 },
+            { id: 11, title: "Album", artist: "Artist", folder: "other", file_count: 3 },
+          ],
+        }),
       );
     const markup = renderToStaticMarkup(
       <LibraryBrowser
@@ -84,7 +90,6 @@ describe("indexed Library evidence", () => {
       .mockReturnValueOnce(resource(undefined))
       .mockReturnValueOnce(resource(undefined))
       .mockReturnValueOnce(resource(coverage))
-      .mockReturnValueOnce(resource(letters(2)))
       .mockReturnValueOnce(resource(undefined, new Error("Index offline")));
     const markup = renderToStaticMarkup(
       <LibraryBrowser
@@ -99,22 +104,16 @@ describe("indexed Library evidence", () => {
     expect(markup).not.toContain("No indexed albums on this page");
   });
 
-  it("splits a later page into letters and keeps rows that the counts miss", () => {
+  it("splits a later page into the groups from its snapshot", () => {
     const counts = [
       { letter: "#", count: 1 },
       { letter: "B", count: 2 },
       { letter: "Other", count: 1 },
     ];
-    expect(groupByLetter(["2nd B", "Ö", "new"], counts, 2)).toEqual([
+    expect(groupByLetter(["2nd B", "Ö"], counts, 2)).toEqual([
       { letter: "B", items: ["2nd B"] },
-      { letter: "Other", items: ["Ö", "new"] },
+      { letter: "Other", items: ["Ö"] },
     ]);
-  });
-
-  it("clamps a stale letter-page offset after the library shrinks", () => {
-    expect(clampPageOffset(500, 120)).toBe(100);
-    expect(clampPageOffset(500, 0)).toBe(0);
-    expect(clampPageOffset(100, 120)).toBe(100);
   });
 
   it("offers one selector button for each letter and disables the empty letters", () => {
@@ -125,18 +124,16 @@ describe("indexed Library evidence", () => {
       .mockReturnValueOnce(resource(coverage))
       .mockReturnValueOnce(
         resource({
-          albums: [],
-          artists: [
+          letters: [
             { letter: "#", count: 1 },
             { letter: "M", count: 1 },
           ],
+          offset: 0,
+          items: [
+            { id: 1, name: "2 Unlimited", file_count: 1 },
+            { id: 2, name: "Moby", file_count: 4 },
+          ],
         }),
-      )
-      .mockReturnValueOnce(
-        resource([
-          { id: 1, name: "2 Unlimited", file_count: 1 },
-          { id: 2, name: "Moby", file_count: 4 },
-        ]),
       );
     const markup = renderToStaticMarkup(
       <LibraryBrowser
@@ -226,13 +223,13 @@ describe("indexed Library evidence", () => {
       .mockReturnValueOnce([[0], vi.fn()])
       .mockReturnValueOnce([3, vi.fn()]);
     vi.mocked(useResource)
-      .mockReturnValue(resource([]))
+      .mockReturnValue(resource({ items: [], next: null }))
       .mockReturnValueOnce(resource([]))
       .mockReturnValueOnce(
         resource({
           id: 10,
-          title: "Album",
-          artist: "Artist",
+          title: "Discovery",
+          artist: "Daft Punk",
           folder: "selected",
           file_count: 1,
           cover: null,
@@ -240,15 +237,16 @@ describe("indexed Library evidence", () => {
       )
       .mockReturnValueOnce(resource(undefined))
       .mockReturnValueOnce(resource(coverage))
-      .mockReturnValueOnce(resource([song(1, "10/12"), song(2, "2/12")]));
+      .mockReturnValueOnce(resource({ items: [song(2, "2/12"), song(1, "10/12")], next: null }));
     const markup = renderToStaticMarkup(
       <LibraryBrowser location={1} view="albums" artist={undefined} album={10} entry={undefined} />,
     );
     expect(markup.indexOf("Song 2/12")).toBeLessThan(markup.indexOf("Song 10/12"));
     expect(markup).toContain("1:01");
+    expect(markup).toContain('href="#/search?q=Discovery">Find this album in Music catalog');
     const keys = vi.mocked(useResource).mock.calls.map((call) => call[1]);
-    expect(keys).toContain("1:10:false:0:3");
-    expect(keys).toContain("1:10:true:0:3");
+    expect(keys).toContain("1:10:false:undefined:3");
+    expect(keys).toContain("1:10:true:undefined:3");
     expect(keys).not.toContain("1:selected:3");
     expect(markup).toContain('href="#/library-scans"');
     expect(markup).not.toContain("Refresh folder from disk");
@@ -295,7 +293,7 @@ describe("indexed Library evidence", () => {
   it("searches only the primary library for local matches and discloses its basis", () => {
     vi.mocked(useResource).mockReturnValue(
       resource({
-        coverage,
+        coverage: { ...coverage, coverage: "complete", last_error: null },
         matches: [
           {
             query_index: 0,
@@ -316,6 +314,8 @@ describe("indexed Library evidence", () => {
     );
     expect(markup).toContain("Saved artist and album tags only");
     expect(markup).toContain("do not confirm an exact edition");
+    expect(markup).toContain("Some files do not have current music details");
+    expect(markup).toContain('href="#/library-scans"');
     expect(markup).not.toContain("<select");
     expect(markup).not.toContain("backup");
     expect(vi.mocked(useResource).mock.calls[0]?.[1]).toMatch(/^1:/);

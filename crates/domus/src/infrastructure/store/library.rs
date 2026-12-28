@@ -1,7 +1,8 @@
 use super::{ScanClaim, Store};
 use crate::domain::library::{
-    LibraryAlbum, LibraryArtist, LibraryCoverage, LibraryFile, LibraryLetter, LibraryLetters,
-    LibraryMatch, LibraryMatchQuery, LibraryMatches, LibraryMetadata, LibrarySummary, library_key,
+    LibraryAlbum, LibraryArtist, LibraryCoverage, LibraryFile, LibraryIndexItem, LibraryIndexKind,
+    LibraryIndexPage, LibraryLetter, LibraryLetters, LibraryMatch, LibraryMatchQuery,
+    LibraryMatches, LibraryMetadata, LibrarySummary, LibraryTrackPage, library_key,
 };
 use crate::domain::{LibraryPath, Page};
 use crate::{Error, Result};
@@ -136,7 +137,7 @@ impl Store {
                (SELECT count(*) FROM library_artists WHERE location_id=?1 AND file_count>0),
                (SELECT count(*) FROM library_albums WHERE location_id=?1 AND file_count>0),
                (SELECT count(*) FROM library_metadata
-                WHERE location_id=?1 AND active=1 AND title_key IS NOT NULL)",
+                WHERE location_id=?1 AND active=1 AND status='tagged')",
             [location],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
@@ -360,6 +361,60 @@ impl Store {
         })
     }
 
+    /// Resolve jumps and page bounds before reading rows in the same deferred read transaction.
+    pub fn library_index(
+        &self,
+        location: i64,
+        kind: LibraryIndexKind,
+        page: Page,
+        letter: Option<&str>,
+    ) -> Result<LibraryIndexPage> {
+        let snapshot = self.connection.unchecked_transaction()?;
+        self.location(location)?;
+        let letters = match kind {
+            LibraryIndexKind::Artists => {
+                self.letter_counts("library_artists", "name_key", location)?
+            }
+            LibraryIndexKind::Albums => {
+                self.letter_counts("library_albums", "title_key", location)?
+            }
+        };
+        let limit = i64::from(page.limit());
+        let total: i64 = letters.iter().map(|bucket| bucket.count).sum();
+        let offset = if let Some(letter) =
+            letter.filter(|letter| letters.iter().any(|b| b.letter == *letter))
+        {
+            letters
+                .iter()
+                .take_while(|bucket| bucket.letter != letter)
+                .map(|bucket| bucket.count)
+                .sum()
+        } else if page.after() >= total {
+            (total - 1).max(0) / limit * limit
+        } else {
+            page.after()
+        };
+        let page = Page::new(offset, page.limit())?;
+        let items = match kind {
+            LibraryIndexKind::Artists => self
+                .library_artists_by_name(location, page)?
+                .into_iter()
+                .map(LibraryIndexItem::Artist)
+                .collect(),
+            LibraryIndexKind::Albums => self
+                .library_albums_by_title(location, page)?
+                .into_iter()
+                .map(LibraryIndexItem::Album)
+                .collect(),
+        };
+        snapshot.commit()?;
+        Ok(LibraryIndexPage {
+            letters,
+            offset,
+            items,
+        })
+    }
+
     /// Each bucket is one contiguous range of the NOCASE name order.
     fn letter_counts(
         &self,
@@ -424,6 +479,70 @@ impl Store {
             )?
             .map(|row| row.map_err(Error::from).and_then(|row| row))
             .collect()
+    }
+
+    /// Sort only the selected album's active tracks. The cursor holds the full sort key
+    /// so the next page still works if a scan removes the previous page's last track.
+    pub fn library_album_tracks(
+        &self,
+        location: i64,
+        album: i64,
+        cursor: Option<&str>,
+        limit: u16,
+    ) -> Result<LibraryTrackPage> {
+        let limit = Page::new(0, limit)?.limit();
+        let (disc, track, entry) = match cursor {
+            None => (0, 0, 0),
+            Some(cursor) => {
+                let mut numbers = cursor.split(':').map(|value| value.parse::<i64>());
+                match (
+                    numbers.next(),
+                    numbers.next(),
+                    numbers.next(),
+                    numbers.next(),
+                ) {
+                    (Some(Ok(disc)), Some(Ok(track)), Some(Ok(entry)), None)
+                        if disc > 0 && track > 0 && entry > 0 =>
+                    {
+                        (disc, track, entry)
+                    }
+                    _ => return Err(Error::InvalidInput("invalid album track cursor".into())),
+                }
+            }
+        };
+        self.library_album(location, album)?;
+        let mut statement = self.connection.prepare_cached(&format!(
+            "WITH tracks AS (
+                SELECT m.*,
+                       max(0,coalesce(CAST(json_extract(body,'$.tags.disc') AS INTEGER),0)) AS disc,
+                       max(0,coalesce(CAST(json_extract(body,'$.tags.track') AS INTEGER),0)) AS track
+                FROM library_metadata m WHERE location_id=?1 AND album_id=?2 AND active=1
+             )
+             SELECT {FILE_COLUMNS},coalesce(nullif(disc,0),1),coalesce(nullif(track,0),999)
+             FROM tracks m JOIN entries e ON e.id=m.entry_id
+             WHERE (coalesce(nullif(disc,0),1),coalesce(nullif(track,0),999),m.entry_id)>(?3,?4,?5)
+             ORDER BY 9,10,m.entry_id LIMIT ?6"
+        ))?;
+        let mut rows = statement.query(params![location, album, disc, track, entry, limit + 1])?;
+        let mut items = Vec::new();
+        let mut cursor = None;
+        while let Some(row) = rows.next()? {
+            let file = file_row(row)?;
+            if items.len() + 1 == usize::from(limit) {
+                cursor = Some((row.get::<_, i64>(8)?, row.get::<_, i64>(9)?, file.id));
+            }
+            items.push(file);
+            if items.len() == usize::from(limit) {
+                break;
+            }
+        }
+        let next = match cursor {
+            Some((disc, track, entry)) if rows.next()?.is_some() => {
+                Some(format!("{disc}:{track}:{entry}"))
+            }
+            _ => None,
+        };
+        Ok(LibraryTrackPage { items, next })
     }
 
     /// Assets are saved direct-folder observations, not arbitrary file downloads.
