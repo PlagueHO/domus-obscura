@@ -1,7 +1,7 @@
 use super::{ScanClaim, Store};
 use crate::domain::library::{
-    LibraryAlbum, LibraryArtist, LibraryCoverage, LibraryFile, LibraryMatch, LibraryMatchQuery,
-    LibraryMatches, LibraryMetadata, library_key,
+    LibraryAlbum, LibraryArtist, LibraryCoverage, LibraryFile, LibraryLetter, LibraryLetters,
+    LibraryMatch, LibraryMatchQuery, LibraryMatches, LibraryMetadata, LibrarySummary, library_key,
 };
 use crate::domain::{LibraryPath, Page};
 use crate::{Error, Result};
@@ -13,6 +13,12 @@ pub(super) fn save_metadata(
     path: &LibraryPath,
     metadata: &LibraryMetadata,
 ) -> Result<()> {
+    let title_key = metadata
+        .tags
+        .title
+        .as_deref()
+        .filter(|_| metadata.status == "tagged")
+        .map(library_key);
     let artist = if metadata.tags.album_artists.is_empty() {
         &metadata.tags.artists
     } else {
@@ -55,14 +61,15 @@ pub(super) fn save_metadata(
         None
     };
     connection.execute(
-        "INSERT INTO library_metadata(entry_id,location_id,scan_id,body,status,active,artist_id,album_id)
-         SELECT id,location_id,scan_id,?4,?5,1,?6,?7 FROM entries
+        "INSERT INTO library_metadata(entry_id,location_id,scan_id,body,status,active,artist_id,album_id,title_key)
+         SELECT id,location_id,scan_id,?4,?5,1,?6,?7,?8 FROM entries
          WHERE location_id=?1 AND relative_path=?2 AND scan_id=?3 AND kind='file' AND present=1
          ON CONFLICT(entry_id) DO UPDATE SET scan_id=excluded.scan_id,body=excluded.body,
          status=excluded.status,active=1,artist_id=excluded.artist_id,album_id=excluded.album_id,
+         title_key=excluded.title_key,
          observed_at=unixepoch(),profile=1",
         params![claim.location, path.as_str(), claim.id, serde_json::to_string(metadata)?,
-            metadata.status, artist_id, album_id],
+            metadata.status, artist_id, album_id, title_key],
     )?;
     Ok(())
 }
@@ -75,6 +82,7 @@ fn album_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<LibraryAlbum> {
         title: row.get(3)?,
         folder: row.get(4)?,
         file_count: row.get(5)?,
+        cover: row.get(6)?,
     })
 }
 
@@ -110,9 +118,136 @@ fn file_row(row: &rusqlite::Row<'_>) -> Result<LibraryFile> {
 
 const FILE_COLUMNS: &str =
     "e.id,e.relative_path,e.present,e.scan_id,m.observed_at,e.size,m.body,m.active";
-const ALBUM_COLUMNS: &str = "a.id,a.artist_id,r.name,a.title,a.folder,a.file_count";
+// shortcut: a folder that holds several albums shares one cover; embedded art is not used.
+const ALBUM_COLUMNS: &str = "a.id,a.artist_id,r.name,a.title,a.folder,a.file_count,
+    (SELECT c.id FROM entries c JOIN library_metadata i ON i.entry_id=c.id
+     WHERE c.location_id=a.location_id AND c.parent_path=a.folder AND c.kind='file'
+       AND c.present=1 AND c.size<=8388608 AND i.active=1 AND i.status='asset'
+       AND (c.relative_path LIKE '%.jpg' OR c.relative_path LIKE '%.jpeg')
+     ORDER BY NOT (c.relative_path LIKE '%cover.jpg' OR c.relative_path LIKE '%folder.jpg'
+       OR c.relative_path LIKE '%front.jpg'), c.id LIMIT 1)";
+const RECENT_ITEMS: u16 = 12;
 
 impl Store {
+    pub fn library_summary(&self, location: i64) -> Result<LibrarySummary> {
+        self.location(location)?;
+        let (artists, albums, songs) = self.connection.query_row(
+            "SELECT
+               (SELECT count(*) FROM library_artists WHERE location_id=?1 AND file_count>0),
+               (SELECT count(*) FROM library_albums WHERE location_id=?1 AND file_count>0),
+               (SELECT count(*) FROM library_metadata
+                WHERE location_id=?1 AND active=1 AND title_key IS NOT NULL)",
+            [location],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
+        let recent_artists = self
+            .connection
+            .prepare_cached(
+                "SELECT id,name,file_count FROM library_artists
+                 WHERE location_id=?1 AND file_count>0 ORDER BY id DESC LIMIT ?2",
+            )?
+            .query_map(params![location, RECENT_ITEMS], |row| {
+                Ok(LibraryArtist {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    file_count: row.get(2)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let recent_albums = self
+            .connection
+            .prepare_cached(&format!(
+                "SELECT {ALBUM_COLUMNS} FROM library_albums a JOIN library_artists r
+                 ON r.id=a.artist_id
+                 WHERE a.location_id=?1 AND a.file_count>0 ORDER BY a.id DESC LIMIT ?2"
+            ))?
+            .query_map(params![location, RECENT_ITEMS], album_row)?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(LibrarySummary {
+            artists,
+            albums,
+            songs,
+            recent_artists,
+            recent_albums,
+        })
+    }
+
+    pub fn library_search_artists(
+        &self,
+        location: i64,
+        query: &str,
+        page: Page,
+    ) -> Result<Vec<LibraryArtist>> {
+        self.location(location)?;
+        let pattern = library_search_pattern(query)?;
+        Ok(self
+            .connection
+            .prepare_cached(
+                r"SELECT id,name,file_count FROM library_artists
+                  WHERE location_id=?1 AND file_count>0 AND id>?2
+                    AND name_key LIKE ?3 ESCAPE '\'
+                  ORDER BY id LIMIT ?4",
+            )?
+            .query_map(
+                params![location, page.after(), pattern, page.limit()],
+                |row| {
+                    Ok(LibraryArtist {
+                        id: row.get(0)?,
+                        name: row.get(1)?,
+                        file_count: row.get(2)?,
+                    })
+                },
+            )?
+            .collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    pub fn library_search_albums(
+        &self,
+        location: i64,
+        query: &str,
+        page: Page,
+    ) -> Result<Vec<LibraryAlbum>> {
+        self.location(location)?;
+        let pattern = library_search_pattern(query)?;
+        Ok(self
+            .connection
+            .prepare_cached(&format!(
+                r"SELECT {ALBUM_COLUMNS} FROM library_albums a JOIN library_artists r
+                  ON r.id=a.artist_id
+                  WHERE a.location_id=?1 AND a.file_count>0 AND a.id>?2
+                    AND a.title_key LIKE ?3 ESCAPE '\'
+                  ORDER BY a.id LIMIT ?4"
+            ))?
+            .query_map(
+                params![location, page.after(), pattern, page.limit()],
+                album_row,
+            )?
+            .collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    pub fn library_search_tracks(
+        &self,
+        location: i64,
+        query: &str,
+        page: Page,
+    ) -> Result<Vec<LibraryFile>> {
+        self.location(location)?;
+        let pattern = library_search_pattern(query)?;
+        self.connection
+            .prepare_cached(&format!(
+                "SELECT {FILE_COLUMNS} FROM library_metadata m JOIN entries e ON e.id=m.entry_id
+                  WHERE m.location_id=?1 AND m.entry_id>?2 AND m.active=1 AND m.title_key IS NOT NULL
+                    AND m.title_key LIKE ?3 ESCAPE '\\'
+                  ORDER BY m.entry_id LIMIT ?4"
+            ))?
+            .query_map(
+                params![location, page.after(), pattern, page.limit()],
+                |row| Ok(file_row(row)),
+            )?
+            .map(|row| row.map_err(Error::from).and_then(|row| row))
+            .collect()
+    }
+
     pub fn library_artists(&self, location: i64, page: Page) -> Result<Vec<LibraryArtist>> {
         self.location(location)?;
         Ok(self
@@ -129,6 +264,24 @@ impl Store {
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    pub fn library_artist(&self, location: i64, artist: i64) -> Result<LibraryArtist> {
+        self.location(location)?;
+        self.connection
+            .query_row(
+                "SELECT id,name,file_count FROM library_artists
+             WHERE location_id=?1 AND id=?2 AND file_count>0",
+                params![location, artist],
+                |row| {
+                    Ok(LibraryArtist {
+                        id: row.get(0)?,
+                        name: row.get(1)?,
+                        file_count: row.get(2)?,
+                    })
+                },
+            )
+            .map_err(Error::from)
     }
 
     pub fn library_albums(
@@ -160,6 +313,75 @@ impl Store {
                 params![location, page.after(), page.limit(), artist],
                 album_row,
             )?
+            .collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    /// Artists in name order. `page.after()` is the number of rows to skip.
+    pub fn library_artists_by_name(&self, location: i64, page: Page) -> Result<Vec<LibraryArtist>> {
+        self.location(location)?;
+        Ok(self
+            .connection
+            .prepare_cached(
+                "SELECT id,name,file_count FROM library_artists
+                 WHERE location_id=?1 AND file_count>0
+                 ORDER BY name_key COLLATE NOCASE,id LIMIT ?3 OFFSET ?2",
+            )?
+            .query_map(params![location, page.after(), page.limit()], |row| {
+                Ok(LibraryArtist {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    file_count: row.get(2)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    /// Albums in title order. `page.after()` is the number of rows to skip.
+    pub fn library_albums_by_title(&self, location: i64, page: Page) -> Result<Vec<LibraryAlbum>> {
+        self.location(location)?;
+        // CROSS JOIN keeps the title index on the outer loop.
+        Ok(self
+            .connection
+            .prepare_cached(&format!(
+                "SELECT {ALBUM_COLUMNS} FROM library_albums a CROSS JOIN library_artists r
+                 ON r.id=a.artist_id
+                 WHERE a.location_id=?1 AND a.file_count>0
+                 ORDER BY a.title_key COLLATE NOCASE,a.id LIMIT ?3 OFFSET ?2"
+            ))?
+            .query_map(params![location, page.after(), page.limit()], album_row)?
+            .collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    pub fn library_letters(&self, location: i64) -> Result<LibraryLetters> {
+        self.location(location)?;
+        Ok(LibraryLetters {
+            artists: self.letter_counts("library_artists", "name_key", location)?,
+            albums: self.letter_counts("library_albums", "title_key", location)?,
+        })
+    }
+
+    /// Each bucket is one contiguous range of the NOCASE name order.
+    fn letter_counts(
+        &self,
+        table: &'static str,
+        key: &'static str,
+        location: i64,
+    ) -> Result<Vec<LibraryLetter>> {
+        Ok(self
+            .connection
+            .prepare_cached(&format!(
+                "SELECT CASE WHEN {key} COLLATE NOCASE<'a' THEN '#'
+                             WHEN {key} COLLATE NOCASE>='{{' THEN 'Other'
+                             ELSE upper(substr({key},1,1)) END AS letter,count(*)
+                 FROM {table} WHERE location_id=?1 AND file_count>0
+                 GROUP BY letter ORDER BY min({key} COLLATE NOCASE)"
+            ))?
+            .query_map([location], |row| {
+                Ok(LibraryLetter {
+                    letter: row.get(0)?,
+                    count: row.get(1)?,
+                })
+            })?
             .collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
@@ -294,4 +516,22 @@ impl Store {
         }
         Ok(LibraryMatches { coverage, matches })
     }
+}
+
+fn library_search_pattern(query: &str) -> Result<String> {
+    let query = query.trim();
+    if query.is_empty() || query.len() > 256 {
+        return Err(Error::InvalidInput(
+            "library search must contain 1 through 256 bytes".into(),
+        ));
+    }
+    let mut pattern = String::new();
+    for character in library_key(query).chars() {
+        if matches!(character, '\\' | '%' | '_') {
+            pattern.push('\\');
+        }
+        pattern.push(character);
+    }
+    pattern.push('%');
+    Ok(pattern)
 }

@@ -1,3 +1,4 @@
+use crate::domain::library::{LibraryMetadata, library_key};
 use crate::domain::{JobState, LibraryPath, Page, Question};
 use crate::{Error, Result};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -112,6 +113,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/038_library_change_scans.sql"),
     include_str!("../../migrations/039_soulseek_account_settings.sql"),
     include_str!("../../migrations/040_library_activation_confirmation.sql"),
+    include_str!("../../migrations/041_library_track_search.sql"),
 ];
 
 pub struct Store {
@@ -147,6 +149,39 @@ pub struct StoreSource {
     filesystem: Option<std::sync::Arc<super::filesystem::FilesystemClient>>,
     paired_media: Option<std::sync::Arc<super::filesystem::media_adapter::SelectedMedia>>,
     soulseek_account_directory: Option<PathBuf>,
+}
+
+// Keep upgraded rows normalized with the same Unicode rule used by new scans.
+fn backfill_library_track_titles(transaction: &rusqlite::Transaction<'_>) -> Result<()> {
+    let mut after = 0;
+    loop {
+        let rows = {
+            let mut statement = transaction.prepare_cached(
+                "SELECT entry_id,body FROM library_metadata
+                 WHERE entry_id>?1 AND active=1 AND status='tagged'
+                 ORDER BY entry_id LIMIT 500",
+            )?;
+            statement
+                .query_map([after], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                })?
+                .collect::<std::result::Result<Vec<_>, _>>()?
+        };
+        if rows.is_empty() {
+            break;
+        }
+        for (entry_id, body) in rows {
+            after = entry_id;
+            let metadata: LibraryMetadata = serde_json::from_str(&body)?;
+            if let Some(title) = metadata.tags.title.as_deref() {
+                transaction.execute(
+                    "UPDATE library_metadata SET title_key=?1 WHERE entry_id=?2",
+                    params![library_key(title), entry_id],
+                )?;
+            }
+        }
+    }
+    Ok(())
 }
 
 impl StoreSource {
@@ -458,6 +493,9 @@ impl Store {
         }
         for (index, migration) in MIGRATIONS.iter().enumerate().skip(version as usize) {
             transaction.execute_batch(migration)?;
+            if index == 40 {
+                backfill_library_track_titles(&transaction)?;
+            }
             let next_version = i64::try_from(index + 1)
                 .map_err(|_| Error::Conflict("schema version exceeds SQLite range".into()))?;
             transaction.pragma_update(None, "user_version", next_version)?;
@@ -653,6 +691,7 @@ impl Store {
                 ));
             }
         }
+
         drop(statement);
         native_roots::register(
             &transaction,

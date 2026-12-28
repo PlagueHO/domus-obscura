@@ -406,6 +406,10 @@ mod tests {
              CREATE UNIQUE INDEX one_main_location ON locations(kind) WHERE kind='main';
              DROP TABLE library_scan_schedule;
              DROP TABLE library_scan_settings;
+             DROP INDEX library_artist_search;
+             DROP INDEX library_album_search;
+             DROP INDEX library_track_search;
+             ALTER TABLE library_metadata DROP COLUMN title_key;
              PRAGMA user_version=33;",
         )?;
         drop(raw);

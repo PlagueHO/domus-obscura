@@ -832,14 +832,55 @@ impl Fixture {
                 )?);
             }
             ["api", "locations", id, "library", "artists"] if !command => {
-                return json_response(self.store.library_artists(parse(id)?, page)?);
+                let id = parse(id)?;
+                return match optional_integer(query, "offset")? {
+                    Some(offset) => json_response(
+                        self.store
+                            .library_artists_by_name(id, Page::new(offset, page.limit())?)?,
+                    ),
+                    None => json_response(self.store.library_artists(id, page)?),
+                };
             }
-            ["api", "locations", id, "library", "albums"] if !command => {
-                return json_response(self.store.library_albums(
+            ["api", "locations", id, "library", "letters"] if !command => {
+                return json_response(self.store.library_letters(parse(id)?)?);
+            }
+            ["api", "locations", id, "library", "summary"] if !command => {
+                return json_response(self.store.library_summary(parse(id)?)?);
+            }
+            ["api", "locations", id, "library", "search", "artists"] if !command => {
+                return json_response(self.store.library_search_artists(
                     parse(id)?,
-                    optional_integer(query, "artist")?,
+                    query.get("q").map_or("", String::as_str),
                     page,
                 )?);
+            }
+            ["api", "locations", id, "library", "search", "albums"] if !command => {
+                return json_response(self.store.library_search_albums(
+                    parse(id)?,
+                    query.get("q").map_or("", String::as_str),
+                    page,
+                )?);
+            }
+            ["api", "locations", id, "library", "search", "tracks"] if !command => {
+                return json_response(self.store.library_search_tracks(
+                    parse(id)?,
+                    query.get("q").map_or("", String::as_str),
+                    page,
+                )?);
+            }
+            ["api", "locations", id, "library", "albums"] if !command => {
+                let id = parse(id)?;
+                return match optional_integer(query, "offset")? {
+                    Some(offset) => json_response(
+                        self.store
+                            .library_albums_by_title(id, Page::new(offset, page.limit())?)?,
+                    ),
+                    None => json_response(self.store.library_albums(
+                        id,
+                        optional_integer(query, "artist")?,
+                        page,
+                    )?),
+                };
             }
             ["api", "locations", id, "library", "albums", album] if !command => {
                 return json_response(self.store.library_album(parse(id)?, parse(album)?)?);

@@ -69,6 +69,7 @@ struct Shared {
     folder_slots: Arc<Semaphore>,
     library_check_slots: Arc<Semaphore>,
     library_check_roots: Mutex<HashMap<i64, Weak<Semaphore>>>,
+    preview_slot: Semaphore,
     recovery_stopping: std::sync::atomic::AtomicBool,
     event_slots: Arc<Semaphore>,
     broker: Option<RwLock<Arc<EntraBroker>>>,
@@ -379,6 +380,7 @@ impl Api {
             folder_slots: Arc::new(Semaphore::new(2)),
             library_check_slots: Arc::new(Semaphore::new(4)),
             library_check_roots: Mutex::new(HashMap::new()),
+            preview_slot: Semaphore::new(1),
             recovery_stopping: std::sync::atomic::AtomicBool::new(false),
             event_slots: Arc::new(Semaphore::new(4)),
             broker: broker.map(|broker| RwLock::new(Arc::new(broker))),
@@ -556,6 +558,24 @@ impl Api {
             )
             .route("/api/locations/{id}/entries", get(entries))
             .route("/api/locations/{id}/library/artists", get(library_artists))
+            .route(
+                "/api/locations/{id}/library/artists/{artist}",
+                get(library_artist),
+            )
+            .route(
+                "/api/locations/{id}/library/search/artists",
+                get(library_search_artists),
+            )
+            .route(
+                "/api/locations/{id}/library/search/albums",
+                get(library_search_albums),
+            )
+            .route(
+                "/api/locations/{id}/library/search/tracks",
+                get(library_search_tracks),
+            )
+            .route("/api/locations/{id}/library/summary", get(library_summary))
+            .route("/api/locations/{id}/library/letters", get(library_letters))
             .route("/api/locations/{id}/library/albums", get(library_albums))
             .route(
                 "/api/locations/{id}/library/albums/{album}",

@@ -36,9 +36,11 @@ pub(super) fn generate(folder: &Path) -> Result<()> {
 #[serde(default, deny_unknown_fields)]
 pub(super) struct Browse {
     after: i64,
+    offset: Option<i64>,
     limit: Option<u16>,
     artist: Option<i64>,
     folder: String,
+    q: String,
 }
 
 fn require_location(fixture: &Fixture, location: i64) -> Result<()> {
@@ -67,8 +69,45 @@ pub(super) async fn read(
                 .ok_or_else(|| Error::InvalidInput("invalid fixture entity".into()))
         };
         Ok(match parts.as_slice() {
-            ["artists"] => json!(fixture.store.library_artists(location, page)?),
-            ["albums"] => json!(fixture.store.library_albums(location, query.artist, page)?),
+            ["search", "artists"] => {
+                json!(
+                    fixture
+                        .store
+                        .library_search_artists(location, &query.q, page)?
+                )
+            }
+            ["search", "albums"] => {
+                json!(
+                    fixture
+                        .store
+                        .library_search_albums(location, &query.q, page)?
+                )
+            }
+            ["search", "tracks"] => {
+                json!(
+                    fixture
+                        .store
+                        .library_search_tracks(location, &query.q, page)?
+                )
+            }
+            ["artists"] => match query.offset {
+                Some(offset) => json!(
+                    fixture
+                        .store
+                        .library_artists_by_name(location, Page::new(offset, page.limit())?)?
+                ),
+                None => json!(fixture.store.library_artists(location, page)?),
+            },
+            ["letters"] => json!(fixture.store.library_letters(location)?),
+            ["summary"] => json!(fixture.store.library_summary(location)?),
+            ["albums"] => match query.offset {
+                Some(offset) => json!(
+                    fixture
+                        .store
+                        .library_albums_by_title(location, Page::new(offset, page.limit())?)?
+                ),
+                None => json!(fixture.store.library_albums(location, query.artist, page)?),
+            },
             ["coverage"] => json!(
                 fixture
                     .store

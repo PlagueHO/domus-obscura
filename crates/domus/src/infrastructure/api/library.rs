@@ -5,6 +5,7 @@ use crate::domain::library::*;
 #[serde(default, deny_unknown_fields)]
 pub(super) struct LibraryPageQuery {
     after: i64,
+    offset: Option<i64>,
     limit: u16,
     artist: Option<i64>,
     folder: String,
@@ -14,9 +15,41 @@ impl Default for LibraryPageQuery {
     fn default() -> Self {
         Self {
             after: 0,
+            offset: None,
             limit: 50,
             artist: None,
             folder: String::new(),
+        }
+    }
+}
+
+impl LibraryPageQuery {
+    /// Rows to skip in name order, or `None` for the saved-id cursor order.
+    fn name_page(&self) -> crate::Result<Option<Page>> {
+        match self.offset {
+            None => Ok(None),
+            Some(_) if self.after != 0 || self.artist.is_some() => Err(crate::Error::InvalidInput(
+                "offset cannot be combined with after or artist".into(),
+            )),
+            Some(offset) => Page::new(offset, self.limit).map(Some),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(super) struct LibrarySearchQuery {
+    q: String,
+    after: i64,
+    limit: u16,
+}
+
+impl Default for LibrarySearchQuery {
+    fn default() -> Self {
+        Self {
+            q: String::new(),
+            after: 0,
+            limit: 50,
         }
     }
 }
@@ -26,9 +59,77 @@ pub(super) async fn library_artists(
     Path(id): Path<i64>,
     Query(q): Query<LibraryPageQuery>,
 ) -> ApiResult<Json<Vec<LibraryArtist>>> {
+    let by_name = q.name_page()?;
     let page = Page::new(q.after, q.limit)?;
     Ok(Json(
-        api.database(move |store| store.library_artists(id, page))
+        api.database(move |store| match by_name {
+            Some(page) => store.library_artists_by_name(id, page),
+            None => store.library_artists(id, page),
+        })
+        .await?,
+    ))
+}
+
+pub(super) async fn library_artist(
+    State(api): State<Api>,
+    Path((id, artist)): Path<(i64, i64)>,
+) -> ApiResult<Json<LibraryArtist>> {
+    Ok(Json(
+        api.database(move |store| store.library_artist(id, artist))
+            .await?,
+    ))
+}
+
+pub(super) async fn library_letters(
+    State(api): State<Api>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<LibraryLetters>> {
+    Ok(Json(
+        api.database(move |store| store.library_letters(id)).await?,
+    ))
+}
+
+pub(super) async fn library_summary(
+    State(api): State<Api>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<LibrarySummary>> {
+    Ok(Json(
+        api.database(move |store| store.library_summary(id)).await?,
+    ))
+}
+
+pub(super) async fn library_search_artists(
+    State(api): State<Api>,
+    Path(id): Path<i64>,
+    Query(q): Query<LibrarySearchQuery>,
+) -> ApiResult<Json<Vec<LibraryArtist>>> {
+    let page = Page::new(q.after, q.limit)?;
+    Ok(Json(
+        api.database(move |store| store.library_search_artists(id, &q.q, page))
+            .await?,
+    ))
+}
+
+pub(super) async fn library_search_albums(
+    State(api): State<Api>,
+    Path(id): Path<i64>,
+    Query(q): Query<LibrarySearchQuery>,
+) -> ApiResult<Json<Vec<LibraryAlbum>>> {
+    let page = Page::new(q.after, q.limit)?;
+    Ok(Json(
+        api.database(move |store| store.library_search_albums(id, &q.q, page))
+            .await?,
+    ))
+}
+
+pub(super) async fn library_search_tracks(
+    State(api): State<Api>,
+    Path(id): Path<i64>,
+    Query(q): Query<LibrarySearchQuery>,
+) -> ApiResult<Json<Vec<LibraryFile>>> {
+    let page = Page::new(q.after, q.limit)?;
+    Ok(Json(
+        api.database(move |store| store.library_search_tracks(id, &q.q, page))
             .await?,
     ))
 }
@@ -38,10 +139,14 @@ pub(super) async fn library_albums(
     Path(id): Path<i64>,
     Query(q): Query<LibraryPageQuery>,
 ) -> ApiResult<Json<Vec<LibraryAlbum>>> {
+    let by_title = q.name_page()?;
     let page = Page::new(q.after, q.limit)?;
     Ok(Json(
-        api.database(move |store| store.library_albums(id, q.artist, page))
-            .await?,
+        api.database(move |store| match by_title {
+            Some(page) => store.library_albums_by_title(id, page),
+            None => store.library_albums(id, q.artist, page),
+        })
+        .await?,
     ))
 }
 
@@ -174,6 +279,13 @@ pub(super) async fn library_preview(
     State(api): State<Api>,
     Path((id, entry)): Path<(i64, i64)>,
 ) -> ApiResult<Response> {
+    // Card grids ask for many covers at once; queue them because the processor rejects when full.
+    let _slot = api
+        .0
+        .preview_slot
+        .acquire()
+        .await
+        .map_err(|_| Error::Internal("library preview admission closed"))?;
     let bytes = api
         .database(move |store| crate::application::library_jpeg_input(store, id, entry))
         .await?;

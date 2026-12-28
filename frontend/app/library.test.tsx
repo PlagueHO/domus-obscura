@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Location } from "../src/generated/Location";
 import type { Entry } from "../src/generated/Entry";
+import type { LibraryCoverage } from "../src/generated/LibraryCoverage";
 import { useResource } from "./hooks";
 import { Library, RootAvailability, entryName, parentFolder } from "./Library";
 
@@ -30,9 +31,15 @@ const entry: Entry = {
 };
 const refresh = vi.fn();
 
-function render(locations: Location[], data: Entry[] | undefined, error?: Error, loading = false) {
+function render(
+  locations: Location[],
+  data: Entry[] | undefined,
+  error?: Error,
+  loading = false,
+  route = "/library?view=folders",
+) {
   vi.mocked(useResource).mockReturnValue({ data, error, loading, refresh });
-  return renderToStaticMarkup(<Library locations={locations} />);
+  return renderToStaticMarkup(<Library locations={locations} route={route} />);
 }
 
 beforeEach(() => vi.mocked(useResource).mockReset());
@@ -56,43 +63,133 @@ describe("read-only library", () => {
 
   it("links setup without suggesting that browsing scans or changes media", () => {
     const markup = render([], []);
-    expect(markup).toContain("No library roots");
+    expect(markup).toContain("No primary library");
     expect(markup).toContain('href="#/settings"');
     expect(markup).toContain("explicit scan");
-    expect(markup).toMatch(/<button[^>]*disabled[^>]*>Refresh index view/);
   });
 
-  it("does not replace an unavailable selected root with the first listed root", () => {
-    vi.mocked(useResource).mockReturnValue({
-      data: undefined,
-      error: new Error("Selected root unavailable"),
-      loading: false,
-      refresh,
-    });
-    const markup = renderToStaticMarkup(
-      <Library locations={[root]} route="/library?location=2&view=folders&folder=private" />,
-    );
-    expect(markup).toContain("Selected root unavailable");
-    expect(markup).toContain("No other location is shown in its place");
-    expect(markup).not.toContain("Check root availability");
-    expect(markup).not.toContain("Refresh folder from disk");
-  });
-
-  it("resolves a selected root that is outside the loaded root page", () => {
+  it("opens the integrated explorer with local results and catalog links", () => {
+    const coverage: LibraryCoverage = {
+      location_id: 1,
+      coverage: "incomplete",
+      observed_at: 10,
+      last_error: null,
+      metadata_files: 3,
+      metadata_issues: 0,
+      unobserved_files: 1,
+      folder_state: null,
+      folder_observed_at: null,
+      folder_error: null,
+    };
     vi.mocked(useResource)
-      .mockReturnValue({ data: [], error: undefined, loading: false, refresh })
+      .mockReturnValueOnce({ data: undefined, error: undefined, loading: false, refresh })
+      .mockReturnValueOnce({ data: coverage, error: undefined, loading: false, refresh })
       .mockReturnValueOnce({
-        data: { ...root, id: 101, kind: "backup", root: "selected-backup" },
+        data: [{ id: 5, name: "Artist", file_count: 2 }],
+        error: undefined,
+        loading: false,
+        refresh,
+      })
+      .mockReturnValueOnce({
+        data: [
+          {
+            id: 10,
+            artist_id: 5,
+            artist: "Artist",
+            title: "Album",
+            folder: "Album",
+            file_count: 2,
+            cover: null,
+          },
+        ],
+        error: undefined,
+        loading: false,
+        refresh,
+      })
+      .mockReturnValueOnce({
+        data: [
+          {
+            id: 20,
+            relative_path: "Artist/Album/Track.mp3",
+            present: true,
+            scan_id: 1,
+            observed_at: 10,
+            metadata: {
+              status: "tagged",
+              tags: { title: "Track", artists: ["Artist"], album_artists: [], album: "Album" },
+            },
+          },
+        ],
         error: undefined,
         loading: false,
         refresh,
       });
     const markup = renderToStaticMarkup(
-      <Library locations={[root]} route="/library?location=101&view=folders" />,
+      <Library locations={[root]} route="/library?view=explore&q=Artist" />,
     );
-    expect(markup).toMatch(/<option[^>]*value="101"[^>]*selected[^>]*>Backup library/);
-    expect(markup).toContain("selected-backup");
-    expect(vi.mocked(useResource).mock.calls[1]?.[1]).toBe("101::0");
+    expect(markup).toContain("<h1>Your Music library</h1>");
+    expect(markup).toContain("The last scan is incomplete or had a problem");
+    expect(markup).toContain("No match does not prove that music is absent");
+    expect(markup).toContain('href="#/library-scans"');
+    expect(markup).toContain('href="#/search?q=Artist"');
+    expect(markup).toContain("album=10");
+    expect(markup).toContain("entry=20");
+    expect(markup).toContain("Find in Music catalog");
+    expect(markup).not.toContain("Start Download");
+  });
+
+  it("shows collection counts and recent additions, or says when nothing is indexed", () => {
+    const home = (songs: number) => {
+      vi.mocked(useResource).mockReset();
+      vi.mocked(useResource)
+        .mockReturnValue({ data: undefined, error: undefined, loading: false, refresh })
+        .mockReturnValueOnce({
+          data: {
+            artists: songs && 1,
+            albums: songs && 1,
+            songs,
+            recent_artists: songs ? [{ id: 5, name: "Newest artist", file_count: 1 }] : [],
+            recent_albums: songs
+              ? [
+                  {
+                    id: 10,
+                    artist_id: 5,
+                    artist: "Newest artist",
+                    title: "Newest album",
+                    folder: "",
+                    file_count: 1,
+                    cover: 30,
+                  },
+                ]
+              : [],
+          },
+          error: undefined,
+          loading: false,
+          refresh,
+        });
+      return renderToStaticMarkup(<Library locations={[root]} />);
+    };
+    const filled = home(1234);
+    expect(filled).toContain("1,234");
+    expect(filled).toContain("Recently added albums");
+    expect(filled).toContain("Recently added artists");
+    expect(filled).toContain("/api/locations/1/library/files/30/preview");
+    expect(filled).toContain("view=folders");
+    expect(home(0)).toContain("No music found yet");
+  });
+
+  it("browses only the primary library, even when a link names a backup", () => {
+    const markup = render(
+      [{ ...root, id: 2, kind: "backup" }, root],
+      [],
+      undefined,
+      false,
+      "/library?location=2&view=folders",
+    );
+    expect(markup).toContain("location=1");
+    expect(markup).not.toContain("location=2");
+    expect(markup).not.toContain("<select");
+    expect(vi.mocked(useResource).mock.calls[0]?.[1]).toBe("1::0");
   });
 
   it("shows bounded index entries and keeps confirmed absence distinct", () => {
@@ -101,7 +198,7 @@ describe("read-only library", () => {
       [entry, { ...entry, id: 2, relative_path: "Artist/Track.mp3", kind: "file", present: false }],
     );
     expect(markup).toContain(">Album</button>");
-    expect(markup).toContain(">Track.mp3</strong>");
+    expect(markup).toContain(">Track.mp3</a>");
     expect(markup).toContain("Not present in last complete observation");
     expect(markup).not.toContain("No indexed entries");
     expect(markup).not.toContain("Delete");
@@ -119,14 +216,16 @@ describe("read-only library", () => {
     expect(empty).toContain("Incomplete coverage does not confirm");
   });
 
-  it("reports incomplete coverage and scan errors without changing them", () => {
+  it("warns about an incomplete or failed scan without showing scan details", () => {
     const markup = render(
       [{ ...root, coverage: "unknown", observed_at: null, last_error: "Drive unavailable" }],
       [],
     );
-    expect(markup).toContain("No confirmed observation");
-    expect(markup).toContain("Drive unavailable");
-    expect(markup).toContain("Missing entries do not prove");
-    expect(markup).toContain("does not scan the disk");
+    expect(markup).toContain("The last scan is incomplete or had a problem");
+    expect(markup).toContain('href="#/library-scans"');
+    expect(markup).not.toContain("Drive unavailable");
+    const complete = render([root], []);
+    expect(complete).not.toContain("had a problem");
+    expect(complete).not.toContain("Saved location coverage");
   });
 });

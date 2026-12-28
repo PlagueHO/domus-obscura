@@ -191,6 +191,51 @@ fn library_tags_counts_locations_and_read_only_files() -> TestResult {
     assert_eq!(matches.coverage.metadata_files, 6);
     assert_eq!(matches.coverage.metadata_issues, 2);
     assert_eq!(matches.coverage.unobserved_files, 0);
+    assert!(
+        store
+            .library_search_artists(main_id, "ARTIST", page()?)?
+            .iter()
+            .any(|artist| artist.name == "Artist")
+    );
+    assert_eq!(
+        store
+            .library_search_albums(main_id, "ALBUM", page()?)?
+            .iter()
+            .filter(|album| album.title == "Album")
+            .count(),
+        2
+    );
+    let tracks = store.library_search_tracks(main_id, "generated", page()?)?;
+    assert_eq!(tracks.len(), 2);
+    assert!(
+        tracks
+            .iter()
+            .all(|track| track.metadata.tags.title.as_deref() == Some("Generated track"))
+    );
+    assert_eq!(
+        store
+            .library_search_tracks(backup_id, "generated", page()?)?
+            .len(),
+        1
+    );
+    assert!(
+        store
+            .library_search_tracks(main_id, "%", page()?)?
+            .is_empty()
+    );
+    assert!(
+        store
+            .library_search_tracks(main_id, "   ", page()?)
+            .is_err()
+    );
+    let summary = store.library_summary(main_id)?;
+    assert_eq!((summary.artists, summary.albums, summary.songs), (2, 3, 3));
+    assert!(summary.recent_albums[0].id > summary.recent_albums[2].id);
+    assert_eq!(summary.recent_artists.len(), 2);
+    for album in &summary.recent_albums {
+        assert_eq!(album.cover.is_some(), album.folder == "original");
+    }
+    assert_eq!(store.library_summary(backup_id)?.albums, 1);
     assert_eq!(store.location(main_id)?.coverage, "complete");
     assert_eq!(std::fs::read(main.path().join("original/one.mp3"))?, before);
     assert_eq!(
@@ -204,6 +249,65 @@ fn library_tags_counts_locations_and_read_only_files() -> TestResult {
         .library_albums(main_id, None, Page::new(first.id, 1)?)?
         .remove(0);
     assert!(second.id > first.id);
+    Ok(())
+}
+
+#[test]
+fn library_letter_counts_give_offsets_into_name_order() -> TestResult {
+    let state = tempdir()?;
+    let media = tempdir()?;
+    for (index, name) in ["zed", "Ärzte", "beta", "1999", "Alpha", "another"]
+        .into_iter()
+        .enumerate()
+    {
+        let folder = media.path().join(format!("album-{index}"));
+        std::fs::create_dir(&folder)?;
+        mp3(&folder.join("one.mp3"), 9, Some(name), Some(name))?;
+    }
+    let mut store = Store::open(&state.path().join("state.db"))?;
+    let location = add_location(&store, media.path(), "main")?;
+    scan_location(&mut store, location)?;
+
+    let ordered = ["1999", "Alpha", "another", "beta", "zed", "Ärzte"];
+    let artists = store.library_artists_by_name(location, page()?)?;
+    assert_eq!(
+        artists
+            .iter()
+            .map(|row| row.name.as_str())
+            .collect::<Vec<_>>(),
+        ordered
+    );
+    let albums = store.library_albums_by_title(location, page()?)?;
+    assert_eq!(
+        albums
+            .iter()
+            .map(|row| row.title.as_str())
+            .collect::<Vec<_>>(),
+        ordered
+    );
+
+    let letters = store.library_letters(location)?;
+    let buckets = [("#", 1), ("A", 2), ("B", 1), ("Z", 1), ("Other", 1)];
+    for counts in [&letters.artists, &letters.albums] {
+        assert_eq!(
+            counts
+                .iter()
+                .map(|entry| (entry.letter.as_str(), entry.count))
+                .collect::<Vec<_>>(),
+            buckets
+        );
+    }
+    let artist = store.library_artist(location, artists[0].id)?;
+    assert_eq!(artist.name, "1999");
+    assert!(store.library_artist(location, i64::MAX).is_err());
+    // Skip "#" (1) and "A" (2) to start at "B".
+    let from_b = store.library_artists_by_name(location, Page::new(3, 2)?)?;
+    assert_eq!(from_b[0].name, "beta");
+    assert_eq!(from_b[1].name, "zed");
+    assert_eq!(
+        store.library_albums_by_title(location, Page::new(3, 1)?)?[0].title,
+        "beta"
+    );
     Ok(())
 }
 
@@ -422,6 +526,42 @@ fn library_scan_scope_and_claims_are_fenced() -> TestResult {
     refresh_library_folder(&mut store, location, &folder)?;
     assert_eq!(store.library_albums(location, None, page()?)?.len(), 1);
     assert_eq!(store.location(location)?.coverage, "unknown");
+    Ok(())
+}
+
+#[test]
+fn library_track_search_upgrade_backfills_saved_titles() -> TestResult {
+    let state = tempdir()?;
+    let media = tempdir()?;
+    mp3(
+        &media.path().join("track.mp3"),
+        9,
+        Some("Artist"),
+        Some("Album"),
+    )?;
+    let database = state.path().join("state.db");
+    let mut store = Store::open(&database)?;
+    let location = add_location(&store, media.path(), "main")?;
+    scan_location(&mut store, location)?;
+    drop(store);
+
+    let old = rusqlite::Connection::open(&database)?;
+    old.execute_batch(
+        "DROP INDEX library_artist_search;
+         DROP INDEX library_album_search;
+         DROP INDEX library_track_search;
+         ALTER TABLE library_metadata DROP COLUMN title_key;
+         PRAGMA user_version=40;",
+    )?;
+    drop(old);
+
+    let store = Store::open(&database)?;
+    let tracks = store.library_search_tracks(location, "GENERATED", page()?)?;
+    assert_eq!(tracks.len(), 1);
+    assert_eq!(
+        tracks[0].metadata.tags.title.as_deref(),
+        Some("Generated track")
+    );
     Ok(())
 }
 

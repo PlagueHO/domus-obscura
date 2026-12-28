@@ -108,7 +108,8 @@ read-only sharing.
 - Show names, tags, artwork, collisions, and replacement actions before approval.
 - Retain replaced files until explicit recovery deletion.
 - Require an explicit state-bound decision for restoration.
-- Browse main and backup libraries without modifying media.
+- Browse the primary library without modifying media. Backups are exact copies,
+  not separate catalogs.
 - Keep unknown coverage, offline observations, and pending backups visible.
 - Keep questions and notifications in a persistent in-app inbox.
 - Share Rust policy across worker, API, CLI, and local MCP adapters.

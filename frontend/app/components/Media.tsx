@@ -38,7 +38,8 @@ export type IconName =
   | "eye"
   | "warning"
   | "clock"
-  | "plus";
+  | "plus"
+  | "disc";
 
 export function Icon({ name }: { name: IconName }) {
   const paths: Record<IconName, string> = {
@@ -72,6 +73,7 @@ export function Icon({ name }: { name: IconName }) {
     eye: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Zm13 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
     warning: "m12 3 10 18H2L12 3Zm0 6v5m0 3v1",
     clock: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM12 6v6l4 2",
+    disc: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0M6 12a6 6 0 0 1 6-6",
   };
   return (
     <svg
@@ -100,48 +102,66 @@ export function FocusHeader({ onSearch }: { onSearch: () => void }) {
           Start a search
         </Button>
       </div>
-      <div className="focus-art" aria-hidden="true">
-        {["planet", "green", "blue", "planet"].map((variant, index) => (
-          <i key={index}>
-            <svg viewBox="0 0 240 240">
-              <rect
-                width="240"
-                height="240"
-                fill={variant === "green" ? "#173f35" : variant === "blue" ? "#0f2d46" : "#16213e"}
-              />
-              {variant === "planet" ? (
-                <>
-                  <circle cx="120" cy="120" r="52" fill="none" stroke="#e582b8" strokeWidth="26" />
-                  <ellipse
-                    cx="120"
-                    cy="120"
-                    rx="96"
-                    ry="26"
-                    transform="rotate(-22 120 120)"
-                    fill="none"
-                    stroke="#f4e9b5"
-                    strokeWidth="5"
-                  />
-                </>
-              ) : (
-                <>
-                  <path
-                    d="M0 190 90 60l60 90 30-40 60 80Z"
-                    fill={variant === "green" ? "#a5cf72" : "#52b8e0"}
-                  />
-                  <circle
-                    cx="170"
-                    cy="62"
-                    r="20"
-                    fill={variant === "green" ? "#e8f2c8" : "#e2f6ff"}
-                  />
-                </>
-              )}
-            </svg>
-          </i>
-        ))}
-      </div>
+      <FocusArt />
     </header>
+  );
+}
+
+const drawnCovers = ["planet", "green", "blue"] as const;
+
+export function DrawnCover({ variant }: { variant: (typeof drawnCovers)[number] }) {
+  return (
+    <svg viewBox="0 0 240 240" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <rect
+        width="240"
+        height="240"
+        fill={variant === "green" ? "#173f35" : variant === "blue" ? "#0f2d46" : "#16213e"}
+      />
+      {variant === "planet" ? (
+        <>
+          <circle cx="120" cy="120" r="52" fill="none" stroke="#e582b8" strokeWidth="26" />
+          <ellipse
+            cx="120"
+            cy="120"
+            rx="96"
+            ry="26"
+            transform="rotate(-22 120 120)"
+            fill="none"
+            stroke="#f4e9b5"
+            strokeWidth="5"
+          />
+        </>
+      ) : (
+        <>
+          <path
+            d="M0 190 90 60l60 90 30-40 60 80Z"
+            fill={variant === "green" ? "#a5cf72" : "#52b8e0"}
+          />
+          <circle cx="170" cy="62" r="20" fill={variant === "green" ? "#e8f2c8" : "#e2f6ff"} />
+        </>
+      )}
+    </svg>
+  );
+}
+
+/** Tilted cover tiles beside a page header. Drawn art fills any tile without a real cover. */
+export function FocusArt({ covers = [] }: { covers?: string[] }) {
+  return (
+    <div className="focus-art" aria-hidden="true">
+      {[...drawnCovers, "planet" as const].map((variant, index) => (
+        <i key={index}>
+          <DrawnCover variant={variant} />
+          {covers[index] && (
+            <img
+              key={covers[index]}
+              src={covers[index]}
+              alt=""
+              onError={(event) => (event.currentTarget.hidden = true)}
+            />
+          )}
+        </i>
+      ))}
+    </div>
   );
 }
 

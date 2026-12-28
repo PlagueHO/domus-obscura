@@ -4,6 +4,7 @@ import { Icon, type IconName } from "./Media";
 
 const musicLinks: { href: string; label: string; icon: IconName; section: string }[] = [
   { href: "#/", label: "Download", icon: "download", section: "" },
+  { href: "#/library", label: "Library", icon: "folder", section: "library" },
   { href: "#/recovery", label: "Recovery", icon: "refresh", section: "recovery" },
   { href: "#/library-scans", label: "Library scans", icon: "scan", section: "library-scans" },
   { href: "#/artist-photos", label: "Artist photos", icon: "image", section: "artist-photos" },

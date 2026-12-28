@@ -188,16 +188,21 @@ command returns the same JSON event page through a current-schema read-only
 snapshot. It never creates or upgrades state. For the first page, use `after-id`
 `0` and a limit from `1` through `200`.
 
-The Library screen reads bounded saved-index pages only. **Refresh index view**
-repeats that read; it never starts a scan or changes media. Run explicit scans
-from System settings. Coverage, last scan errors and retained absence labels
-remain visible. A failed read is not shown as an empty folder. A failed refresh
-keeps the last response with a warning and disables its page controls.
-Changing roots resets folder navigation. Changing any resource key immediately
-hides the previous resource while the new read starts, so a previous root,
-folder or approval cannot appear as the newly selected resource.
+The Library screen reads bounded saved-index pages of the primary library only.
+A backup is an exact copy of it, so Library has no location selector. **Refresh**
+repeats the read; it never starts a scan or changes media. Run explicit scans
+from Library scans. Library pages show one warning only when the last scan is
+incomplete or had a problem. **Scan details** on Library scans shows saved
+coverage, observation time, metadata counts and the last scan error. Retained
+absence labels remain visible. A failed read is not shown as an empty folder. A
+failed folder refresh keeps the last response with a warning and disables its
+page controls. Changing any resource key immediately hides the previous resource
+while the new read starts, so a previous folder or approval cannot appear as the
+newly selected resource.
 
-**Check root availability** is a separate, explicit protected GET at
+**Check root availability** is under **Scan details** for the primary library and
+under **Backup differences** for a selected backup, both on Library scans. It is
+a separate, explicit protected GET at
 `/api/locations/{id}/availability`. It opens only the configured root through
 the existing no-follow component walk and checks the retained native identity
 and ancestry. Success returns 204. Missing, replaced, unbound and inaccessible

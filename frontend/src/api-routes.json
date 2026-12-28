@@ -23,6 +23,16 @@
     { "method": "GET", "path": "/api/locations/{id}/availability", "domain": "library" },
     { "method": "GET", "path": "/api/locations/{id}/entries", "domain": "library" },
     { "method": "GET", "path": "/api/locations/{id}/library/artists", "domain": "library" },
+    {
+      "method": "GET",
+      "path": "/api/locations/{id}/library/artists/{artist}",
+      "domain": "library"
+    },
+    { "method": "GET", "path": "/api/locations/{id}/library/search/artists", "domain": "library" },
+    { "method": "GET", "path": "/api/locations/{id}/library/search/albums", "domain": "library" },
+    { "method": "GET", "path": "/api/locations/{id}/library/search/tracks", "domain": "library" },
+    { "method": "GET", "path": "/api/locations/{id}/library/summary", "domain": "library" },
+    { "method": "GET", "path": "/api/locations/{id}/library/letters", "domain": "library" },
     { "method": "GET", "path": "/api/locations/{id}/library/albums", "domain": "library" },
     { "method": "GET", "path": "/api/locations/{id}/library/albums/{album}", "domain": "library" },
     {

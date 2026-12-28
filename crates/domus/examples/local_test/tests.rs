@@ -122,6 +122,34 @@ async fn harness_library_routes_only_use_generated_index_evidence() -> TestResul
     )
     .await?;
     assert_eq!(artists.as_array().ok_or("artist page")?.len(), 2);
+    for (path, expected) in [
+        (
+            "/api/locations/1/library/search/artists?q=sample",
+            "Sample Artist",
+        ),
+        (
+            "/api/locations/1/library/search/albums?q=sample",
+            "Sample Album",
+        ),
+        (
+            "/api/locations/1/library/search/tracks?q=generated",
+            "Generated header fixture",
+        ),
+    ] {
+        let matches = json_response(call(&app, Method::GET, path, Value::Null).await?).await?;
+        assert!(
+            matches
+                .as_array()
+                .ok_or("library search page")?
+                .iter()
+                .any(|item| {
+                    item["name"] == expected
+                        || item["title"] == expected
+                        || item["metadata"]["tags"]["title"] == expected
+                }),
+            "expected {expected} in {path}"
+        );
+    }
     let matches = json_response(
         call(
             &app,
@@ -153,6 +181,7 @@ async fn harness_library_routes_only_use_generated_index_evidence() -> TestResul
     for path in [
         "/api/locations/2/library/artists",
         "/api/locations/1/library/anything",
+        "/api/locations/1/library/search/tracks?q=",
         "/api/locations/1/library/coverage?folder=..%2Foutside",
     ] {
         assert_eq!(

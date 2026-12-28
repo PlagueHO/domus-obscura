@@ -25,7 +25,7 @@ export function LibraryTest() {
       {error && <p role="alert">{error}</p>}
       {snapshot && (
         <>
-          <Library locations={[snapshot.location]} route={route} readOnly={false} />
+          <Library locations={[snapshot.location]} route={route} />
           <LocalMatches
             locations={[snapshot.location]}
             queries={[{ artist: "Sample Artist", album: "Sample Album" }]}

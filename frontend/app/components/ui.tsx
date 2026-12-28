@@ -297,14 +297,21 @@ export function HeaderCard({
   actions,
   children,
   className = "",
+  region = false,
 }: {
   title: string;
   actions?: ReactNode;
   children?: ReactNode;
   className?: string;
+  /** Names the card as a landmark so people can jump between page areas. */
+  region?: boolean;
 }) {
   return (
-    <section data-slot="header-card" className={`design-card ${className}`}>
+    <section
+      data-slot="header-card"
+      className={`design-card ${className}`}
+      aria-label={region ? title : undefined}
+    >
       <header className="design-card-header">
         <h2>{title}</h2>
         {actions}

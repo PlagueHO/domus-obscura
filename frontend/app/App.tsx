@@ -43,6 +43,7 @@ import {
 import { Album, Artist, ArtistPhotoManager, Settings, artistPhotoChangeMatches } from "./Catalog";
 import { RequestPage } from "./Request";
 import { Library } from "./Library";
+import { AlbumCard, ArtistCard, Shelf } from "./LibraryCards";
 import { needsLibrarySetup } from "./LibrarySetup";
 import { LibraryMaintenance } from "./LibraryMaintenance";
 import { DiagnosticsPage } from "./BackendConfiguration";
@@ -51,6 +52,7 @@ import { Search } from "./Search";
 import { Recovery, recoveryJobFilter } from "./Recovery";
 import { AlbumSelection, AlbumSelectionProvider, useAlbumSelection } from "./AlbumSelection";
 import {
+  DrawnCover,
   FocusHeader,
   HomeQueue,
   Icon,
@@ -168,6 +170,38 @@ function LibraryFolderNotifications() {
     </Card>
   );
 }
+
+const exampleAlbum = {
+  id: 1,
+  artist_id: 1,
+  artist: "Example artist",
+  title: "Example album",
+  folder: "",
+  file_count: 12,
+  cover: null,
+};
+const exampleArtist = { id: 1, name: "Example artist", file_count: 12 };
+const cardSizes = [
+  ["small", "Small"],
+  ["medium", "Medium"],
+  ["large", "Large"],
+] as const;
+const albumLooks = [
+  ["sleeve", "Sleeve"],
+  ["poster", "Poster"],
+  ["stack", "Stack"],
+] as const;
+const artistLooks = [
+  ["portrait", "Portrait"],
+  ["banner", "Banner"],
+  ["chip", "Chip"],
+] as const;
+const shelfLooks = [
+  ["open", "violet", "Open shelf"],
+  ["wash", "amber", "Wash shelf"],
+  ["ledge", "violet", "Ledge shelf"],
+  ["spotlight", "coral", "Spotlight shelf"],
+] as const;
 
 function ComponentLibrary() {
   const [checked, setChecked] = useState(false);
@@ -305,6 +339,65 @@ function ComponentLibrary() {
           <StatTile label="Tracks" value="14,902" />
         </div>
       </Card>
+      <HeaderCard title="Album cards">
+        <p>Sleeve is the Library default. Each look has three sizes.</p>
+        <div className="subcard-stack">
+          {albumLooks.map(([look, name], index) => (
+            <InsetSubcard key={look} title={name}>
+              <div className="look-sizes">
+                {cardSizes.map(([size, label]) => (
+                  <figure key={size}>
+                    <AlbumCard
+                      location={0}
+                      album={{ ...exampleAlbum, id: index + 1 }}
+                      look={look}
+                      size={size}
+                      art={<DrawnCover variant="planet" />}
+                    />
+                    <figcaption>{label}</figcaption>
+                  </figure>
+                ))}
+              </div>
+            </InsetSubcard>
+          ))}
+        </div>
+      </HeaderCard>
+      <HeaderCard title="Artist cards">
+        <p>Portrait is the Library default. Each look has three sizes.</p>
+        <div className="subcard-stack">
+          {artistLooks.map(([look, name], index) => (
+            <InsetSubcard key={look} title={name}>
+              <div className="look-sizes">
+                {cardSizes.map(([size, label]) => (
+                  <figure key={size}>
+                    <ArtistCard
+                      location={0}
+                      artist={{ ...exampleArtist, id: index + 1 }}
+                      look={look}
+                      size={size}
+                    />
+                    <figcaption>{label}</figcaption>
+                  </figure>
+                ))}
+              </div>
+            </InsetSubcard>
+          ))}
+        </div>
+      </HeaderCard>
+      {shelfLooks.map(([look, tone, title]) => (
+        <Shelf key={look} title={title} icon="music" tone={tone} look={look}>
+          {(["planet", "green", "blue"] as const).map((variant, index) => (
+            <AlbumCard
+              key={variant}
+              location={0}
+              album={{ ...exampleAlbum, id: index + 1 }}
+              art={<DrawnCover variant={variant} />}
+            />
+          ))}
+          {/* The ledge lines up with sleeve covers only. */}
+          {look !== "ledge" && <ArtistCard location={0} artist={exampleArtist} />}
+        </Shelf>
+      ))}
       <Card title="Artwork unavailable">
         <div className="component-cover">
           <Cover title="Component example" />
@@ -674,13 +767,12 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
       />
     );
   } else if (route.split("?")[0] === "/library") {
-    page = (
-      <Library
-        locations={locations}
-        route={route}
-        readOnly={setup.data?.settingsPolicy.read_only ?? true}
-      />
-    );
+    page =
+      setup.loading && !setup.data ? (
+        <LoadingState label="Opening your library…" />
+      ) : (
+        <Library locations={locations} route={route} />
+      );
   } else if (route === "/components") {
     page = <ComponentLibrary />;
   } else {
@@ -937,7 +1029,6 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
             <Alert error={locationCommand.error} />
           </div>
         )}
-        <footer>Music only · Local collection · No automatic downloads</footer>
       </main>
       {settingsOpen && (
         <SettingsDialog onDismiss={dismissSettings} dismissLocked={setupIncomplete}>

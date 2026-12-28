@@ -1,11 +1,10 @@
-import { useState } from "react";
 import type { Location } from "../src/generated/Location";
 import type { LibraryMatchQuery } from "../src/generated/LibraryMatchQuery";
 import type { LibraryMatches } from "../src/generated/LibraryMatches";
 import { request } from "./api";
 import { useResource } from "./hooks";
 import { Alert, Button } from "./components/ui";
-import { LibraryCoverageView, libraryLink } from "./LibraryBrowse";
+import { ScanStatus, libraryLink } from "./LibraryBrowse";
 
 export function LocalMatches({
   locations,
@@ -14,28 +13,22 @@ export function LocalMatches({
   locations: Location[];
   queries: LibraryMatchQuery[];
 }) {
-  if (!locations.length || !queries.length) return null;
-  return <MatchResults key={JSON.stringify(queries)} locations={locations} queries={queries} />;
+  // A backup is an exact copy of the primary library, so only the primary library is searched.
+  const location = locations.find((item) => item.kind === "main");
+  if (!location || !queries.length) return null;
+  const key = `${location.id}:${JSON.stringify(queries)}`;
+  return <MatchResults key={key} location={location.id} queries={queries} />;
 }
 
-function MatchResults({
-  locations,
-  queries,
-}: {
-  locations: Location[];
-  queries: LibraryMatchQuery[];
-}) {
-  const [selected, setSelected] = useState(locations[0]?.id);
-  const location = locations.find((item) => item.id === selected) ?? locations[0];
+function MatchResults({ location, queries }: { location: number; queries: LibraryMatchQuery[] }) {
   const result = useResource(
     (signal) =>
-      request<LibraryMatches>(`/api/locations/${location?.id}/library/matches`, {
+      request<LibraryMatches>(`/api/locations/${location}/library/matches`, {
         body: queries,
         signal,
       }),
-    `${location?.id}:${JSON.stringify(queries)}`,
+    `${location}:${JSON.stringify(queries)}`,
   );
-  const matchedLocation = result.data?.coverage.location_id ?? location?.id ?? 0;
   return (
     <section className="review-section" aria-label="Possible local matches">
       <h2>Possible local matches</h2>
@@ -43,20 +36,7 @@ function MatchResults({
         Saved artist and album tags only. These matches do not confirm an exact edition or approve a
         download.
       </p>
-      <div className="local-matches-controls">
-        <label>
-          Match location
-          <select
-            value={location?.id ?? ""}
-            onChange={(event) => setSelected(Number(event.target.value))}
-          >
-            {locations.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.kind} · {item.root}
-              </option>
-            ))}
-          </select>
-        </label>
+      <div className="actions">
         <Button variant="secondary" disabled={result.loading} onClick={result.refresh}>
           Reload local matches
         </Button>
@@ -70,7 +50,7 @@ function MatchResults({
       )}
       {result.data && (
         <>
-          <LibraryCoverageView coverage={result.data.coverage} />
+          <ScanStatus coverage={result.data.coverage} />
           {result.data.matches.map((match) => {
             const query = queries[match.query_index];
             return (
@@ -84,38 +64,26 @@ function MatchResults({
                     match.albums.length ? (
                       match.albums.map((album) => (
                         <p key={album.id}>
-                          <a
-                            href={libraryLink(matchedLocation, { view: "albums", album: album.id })}
-                          >
+                          <a href={libraryLink(location, { view: "albums", album: album.id })}>
                             Possible tag match · {album.folder || "Root folder"}
                           </a>
                         </p>
                       ))
                     ) : (
-                      <p>No indexed album match in this location.</p>
+                      <p>No indexed album match in your library.</p>
                     )
                   ) : match.artist_id ? (
                     <p>
-                      <a
-                        href={libraryLink(matchedLocation, {
-                          view: "albums",
-                          artist: match.artist_id,
-                        })}
-                      >
+                      <a href={libraryLink(location, { view: "albums", artist: match.artist_id })}>
                         Possible artist tag match
                       </a>
                     </p>
                   ) : (
-                    <p>No indexed artist match in this location.</p>
+                    <p>No indexed artist match in your library.</p>
                   )}
                   {query?.album && match.artist_id && (
                     <p>
-                      <a
-                        href={libraryLink(matchedLocation, {
-                          view: "albums",
-                          artist: match.artist_id,
-                        })}
-                      >
+                      <a href={libraryLink(location, { view: "albums", artist: match.artist_id })}>
                         Browse all indexed artist albums
                       </a>
                     </p>
@@ -126,7 +94,6 @@ function MatchResults({
           })}
           <p className="muted">
             Up to 50 folder matches per album. Open the indexed artist to browse all saved albums.
-            Check main and backup locations separately.
           </p>
         </>
       )}

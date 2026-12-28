@@ -72,11 +72,14 @@ describe("application navigation shell", () => {
     expect(markup).toContain('data-collapsed="true"');
   });
 
-  it("marks Download only on the download pages", () => {
+  it("marks Download and Library only on their own pages", () => {
     const download = /<a href="#\/"[^>]*aria-current="page"/;
+    const library = /<a href="#\/library"[^>]*aria-current="page"/;
     for (const route of ["/", "/search?q=x", "/album/1", "/request/1/1"]) {
       expect(renderToStaticMarkup(sidebar(false, route))).toMatch(download);
     }
+    expect(renderToStaticMarkup(sidebar(false, "/library"))).toMatch(library);
+    expect(renderToStaticMarkup(sidebar(false, "/library?view=folders"))).toMatch(library);
     for (const route of ["/library", "/queue", "/recovery"]) {
       expect(renderToStaticMarkup(sidebar(false, route))).not.toMatch(download);
     }

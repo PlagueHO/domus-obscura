@@ -430,14 +430,21 @@ for (const format of ["mp3", "flac"] as const) {
       ).toBeVisible();
       await verifyOutput(page, 1, { multiDisc: true, format, backup });
       await control(page, "/__fixture/scan");
+      await page.goto("/#/library?location=1&view=explore");
+      await expect(page.getByRole("region", { name: "Recently added albums" })).toContainText(
+        "Browser Album 1",
+      );
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        ),
+      ).toBeLessThanOrEqual(0);
       await page.goto("/#/library?location=1&view=artists");
-      await page.getByRole("link", { name: "Browser Artist", exact: true }).click();
-      await page.locator(".library-list a").filter({ hasText: "Browser Album 1" }).click();
+      await page.getByRole("link", { name: /^Browser Artist \d+ songs?$/ }).click();
+      await page.locator(".media-grid a").filter({ hasText: "Browser Album 1" }).click();
       for (const title of ["First Light", "Second Signal", "Third Return"])
-        await expect(
-          page.getByRole("link", { name: new RegExp(`${title}\\.${format}$`) }),
-        ).toBeVisible();
-      await page.getByRole("link", { name: new RegExp(`Third Return\\.${format}$`) }).click();
+        await expect(page.getByRole("link", { name: title, exact: true })).toBeVisible();
+      await page.getByRole("link", { name: "Third Return", exact: true }).click();
       await expect(page.getByRole("heading", { name: "Library file", exact: true })).toBeVisible();
       await expect(page.getByText("Third Return", { exact: true })).toBeVisible();
       await verifyOutput(page, 1, { multiDisc: true, format, backup });
@@ -472,14 +479,14 @@ test("search, persistent multi-selection and separate approvals publish generate
   await verifyOutput(page, 2);
   await control(page, "/__fixture/scan");
   await page.goto("/#/library?location=1&view=artists");
-  await expect(page.getByRole("heading", { name: /Library artists/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Artists", exact: true })).toBeVisible();
   await expect(page.getByText("Browser Artist", { exact: true })).toBeVisible();
-  await page.getByRole("link", { name: "Browser Artist", exact: true }).click();
-  await page.locator(".library-list a").filter({ hasText: "Browser Album 1" }).click();
+  await page.getByRole("button", { name: "B", exact: true }).click();
+  await expect(page.locator("#library-letter-B")).toBeFocused();
+  await page.getByRole("link", { name: /^Browser Artist \d+ songs?$/ }).click();
+  await page.locator(".media-grid a").filter({ hasText: "Browser Album 1" }).click();
   await expect(page.getByRole("heading", { name: "Browser Album 1", exact: true })).toBeVisible();
-  await page
-    .getByRole("link", { name: /Browser Artist - Browser Album 1 - 01 - Generated Track\.mp3$/ })
-    .click();
+  await page.getByRole("link", { name: "Generated Track", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Library file", exact: true })).toBeVisible();
   await expect(page.getByText("Generated Track", { exact: true })).toBeVisible();
   await verifyOutput(page);

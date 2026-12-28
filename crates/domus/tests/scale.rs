@@ -248,6 +248,21 @@ fn million_library_metadata_records_keep_pages_matches_and_counts_indexed()
     }
     let artist_albums = store.library_albums(location, Some(10000), Page::new(0, 50)?)?;
     assert_eq!(artist_albums.len(), 10);
+    assert_eq!(
+        store
+            .library_artists_by_name(location, Page::new(9950, 50)?)?
+            .len(),
+        50
+    );
+    assert_eq!(
+        store
+            .library_albums_by_title(location, Page::new(99950, 50)?)?
+            .len(),
+        50
+    );
+    let letters = store.library_letters(location)?;
+    assert_eq!(letters.artists[0].count, 10000);
+    assert_eq!(letters.albums[0].count, 100000);
     let files = store.library_album_files(location, 100000, Page::new(999990, 5)?)?;
     assert_eq!(files.len(), 5);
     assert_eq!(files[0].id, 999991);
@@ -301,6 +316,14 @@ fn million_library_metadata_records_keep_pages_matches_and_counts_indexed()
         (
             "SELECT entry_id FROM library_metadata WHERE location_id=1 AND album_id=100000 AND active=1 AND entry_id>999990 ORDER BY entry_id LIMIT 50",
             "library_album_files",
+        ),
+        (
+            "SELECT id FROM library_artists WHERE location_id=1 AND file_count>0 ORDER BY name_key COLLATE NOCASE,id LIMIT 50 OFFSET 9950",
+            "library_artist_search",
+        ),
+        (
+            "SELECT a.id FROM library_albums a CROSS JOIN library_artists r ON r.id=a.artist_id WHERE a.location_id=1 AND a.file_count>0 ORDER BY a.title_key COLLATE NOCASE,a.id LIMIT 50 OFFSET 99950",
+            "library_album_search",
         ),
     ] {
         let details = raw
