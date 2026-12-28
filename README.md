@@ -145,9 +145,11 @@ anonymous HTTP.
 
 ## Indexed Library
 
-Library has location-scoped Artists, Albums and Folders with 50-row pages. Album
-Artist is the grouping key, with Track Artist as the fallback. Separate folders
-remain separate album entries. Main and backup evidence is never merged.
+Library shows the primary library only. A backup is an exact copy of it, not a
+separate catalog. Explore, Artists, Albums and Folders read the saved index, and
+long lists use pages. Album Artist is the grouping key, with Track Artist as the
+fallback. Separate folders remain separate album entries. Index evidence stays
+bound to its location and is never merged.
 
 The bounded reader inspects MP3 ID3v2.2–2.4 tags without transformation flags,
 MPEG Layer III headers, FLAC STREAMINFO and Vorbis comments. It saves title,

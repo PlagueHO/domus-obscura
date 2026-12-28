@@ -1,7 +1,7 @@
 //! Fixture-only adapters for the shared Library interface. No production router.
 use super::*;
 use axum::extract::Path as RoutePath;
-use domus::domain::library::LibraryMatchQuery;
+use domus::domain::library::{LibraryIndexKind, LibraryMatchQuery};
 use serde_json::{Value, json};
 use std::io::Write;
 
@@ -36,9 +36,14 @@ pub(super) fn generate(folder: &Path) -> Result<()> {
 #[serde(default, deny_unknown_fields)]
 pub(super) struct Browse {
     after: i64,
+    offset: Option<i64>,
     limit: Option<u16>,
     artist: Option<i64>,
     folder: String,
+    q: String,
+    letter: Option<String>,
+    cursor: Option<String>,
+    kind: Option<LibraryIndexKind>,
 }
 
 fn require_location(fixture: &Fixture, location: i64) -> Result<()> {
@@ -67,8 +72,55 @@ pub(super) async fn read(
                 .ok_or_else(|| Error::InvalidInput("invalid fixture entity".into()))
         };
         Ok(match parts.as_slice() {
-            ["artists"] => json!(fixture.store.library_artists(location, page)?),
-            ["albums"] => json!(fixture.store.library_albums(location, query.artist, page)?),
+            ["search", "artists"] => {
+                json!(
+                    fixture
+                        .store
+                        .library_search_artists(location, &query.q, page)?
+                )
+            }
+            ["search", "albums"] => {
+                json!(
+                    fixture
+                        .store
+                        .library_search_albums(location, &query.q, page)?
+                )
+            }
+            ["search", "tracks"] => {
+                json!(
+                    fixture
+                        .store
+                        .library_search_tracks(location, &query.q, page)?
+                )
+            }
+            ["artists"] => match query.offset {
+                Some(offset) => json!(
+                    fixture
+                        .store
+                        .library_artists_by_name(location, Page::new(offset, page.limit())?)?
+                ),
+                None => json!(fixture.store.library_artists(location, page)?),
+            },
+            ["letters"] => json!(fixture.store.library_letters(location)?),
+            ["index"] => {
+                json!(fixture.store.library_index(
+                    location,
+                    query.kind.ok_or_else(|| Error::InvalidInput(
+                        "library index kind is required".into()
+                    ))?,
+                    Page::new(query.offset.unwrap_or(0), page.limit())?,
+                    query.letter.as_deref(),
+                )?)
+            }
+            ["summary"] => json!(fixture.store.library_summary(location)?),
+            ["albums"] => match query.offset {
+                Some(offset) => json!(
+                    fixture
+                        .store
+                        .library_albums_by_title(location, Page::new(offset, page.limit())?)?
+                ),
+                None => json!(fixture.store.library_albums(location, query.artist, page)?),
+            },
             ["coverage"] => json!(
                 fixture
                     .store
@@ -79,6 +131,12 @@ pub(super) async fn read(
                 location,
                 entity()?,
                 page
+            )?),
+            ["albums", _, "tracks"] => json!(fixture.store.library_album_tracks(
+                location,
+                entity()?,
+                query.cursor.as_deref(),
+                page.limit(),
             )?),
             ["albums", _, "assets"] => json!(fixture.store.library_album_assets(
                 location,

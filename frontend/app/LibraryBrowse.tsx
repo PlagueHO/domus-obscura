@@ -1,38 +1,47 @@
 import { useEffect, useState } from "react";
-import type { Location } from "../src/generated/Location";
-import type { LibraryArtist } from "../src/generated/LibraryArtist";
 import type { LibraryAlbum } from "../src/generated/LibraryAlbum";
+import type { LibraryArtist } from "../src/generated/LibraryArtist";
 import type { LibraryFile } from "../src/generated/LibraryFile";
 import type { LibraryCoverage } from "../src/generated/LibraryCoverage";
 import type { LibraryRefresh } from "../src/generated/LibraryRefresh";
+import type { LibraryTrackPage } from "../src/generated/LibraryTrackPage";
 import type { WorkerRequest } from "../src/generated/WorkerRequest";
 import { query, request } from "./api";
 import { useCommand, useResource } from "./hooks";
-import { Alert, Badge, Button, Empty, Pager } from "./components/ui";
+import { Alert, Badge, Button, Empty, HeaderCard, LoadingState, Pager } from "./components/ui";
+import { AlbumArt, AlbumCards, Shelf, libraryLink, songCount } from "./LibraryCards";
+import { LibraryIndex } from "./LibraryIndex";
 
-export function libraryLink(location: number, values: Record<string, string | number>) {
-  return `#/library?${query({ location, ...values })}`;
+export { libraryLink };
+
+export function fileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} bytes`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export function LibraryCoverageView({ coverage }: { coverage: LibraryCoverage }) {
+function duration(milliseconds: number | null): string {
+  if (milliseconds === null) return "";
+  const seconds = Math.round(milliseconds / 1000);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+export function ScanStatus({
+  coverage,
+}: {
+  coverage: Pick<LibraryCoverage, "coverage" | "observed_at" | "last_error"> &
+    Partial<Pick<LibraryCoverage, "unobserved_files">>;
+}) {
+  const complete =
+    coverage.coverage === "complete" && coverage.observed_at !== null && !coverage.last_error;
+  if (complete && (coverage.unobserved_files ?? 0) <= 0) return null;
   return (
-    <div className="library-evidence">
-      <p>
-        Saved location coverage: {coverage.coverage} ·{" "}
-        {coverage.observed_at === null
-          ? "No complete observation time"
-          : `Observed ${new Date(coverage.observed_at * 1000).toLocaleString()}`}
-      </p>
-      <p>
-        {coverage.metadata_files} file inspections · {coverage.metadata_issues} metadata issues ·{" "}
-        {coverage.unobserved_files} files without current metadata.
-      </p>
-      <p className="muted">
-        Saved observations are not a live availability check. Missing tags, incomplete coverage and
-        no indexed match do not prove absence.
-      </p>
-      {coverage.last_error && <p className="warning">{coverage.last_error}</p>}
-    </div>
+    <p className="warning">
+      {complete
+        ? "Some files do not have current music details."
+        : "The last scan is incomplete or had a problem."}{" "}
+      Some music can be missing here. <a href="#/library-scans">Check Library scans</a>
+    </p>
   );
 }
 
@@ -166,7 +175,7 @@ export function LibraryFileDetails({
       {file.loading && <p role="status">Reading saved file details…</p>}
       {file.data && (
         <>
-          <h2>{file.data.relative_path}</h2>
+          <h3>{file.data.relative_path}</h3>
           {Boolean(file.error) && (
             <p className="warning">Showing an older saved response. It is not current evidence.</p>
           )}
@@ -275,74 +284,95 @@ function FilePage({
   assets?: boolean;
   revision: number;
 }) {
-  const [pages, setPages] = useState([0]);
-  const after = pages.at(-1) ?? 0;
-  const result = useResource(
-    (signal) =>
-      request<LibraryFile[]>(
-        `/api/locations/${location}/library/albums/${album}/${assets ? "assets" : "files"}?${query({ after, limit: 50 })}`,
-        { signal },
-      ),
-    `${location}:${album}:${assets}:${after}:${revision}`,
-  );
+  const [pages, setPages] = useState<(string | undefined)[]>([undefined]);
+  const cursor = pages.at(-1);
+  const result = useResource(async (signal): Promise<LibraryTrackPage> => {
+    const url = `/api/locations/${location}/library/albums/${album}`;
+    if (!assets)
+      return request(`${url}/tracks?${query(cursor ? { cursor, limit: 50 } : { limit: 50 })}`, {
+        signal,
+      });
+    const items = await request<LibraryFile[]>(
+      `${url}/assets?${query({ after: cursor ?? "0", limit: 50 })}`,
+      { signal },
+    );
+    const last = items.at(-1);
+    return { items, next: items.length === 50 && last ? String(last.id) : null };
+  }, `${location}:${album}:${assets}:${cursor}:${revision}`);
+  const next = result.data?.next;
   return (
-    <section>
-      <h2>{assets ? "Folder assets and unsupported files" : "Indexed album files"}</h2>
+    <>
       <Alert error={result.error} />
-      {result.loading && <p role="status">Reading saved files…</p>}
+      {result.loading && <LoadingState label="Reading saved files…" />}
       {Boolean(result.error) && result.data && (
         <p className="warning">Showing an older saved file list.</p>
       )}
-      {result.data?.map((file) => (
-        <div className="list-row" key={file.id}>
-          <a href={libraryLink(location, { view: "file", entry: file.id })}>{file.relative_path}</a>
-          <Badge>{file.metadata.status}</Badge>
-        </div>
-      ))}
-      {!result.loading && !result.error && result.data?.length === 0 && (
+      {assets ? (
+        result.data?.items.map((file) => (
+          <div className="list-row" key={file.id}>
+            <a href={libraryLink(location, { view: "file", entry: file.id })}>
+              {file.relative_path}
+            </a>
+            <Badge>{file.metadata.status}</Badge>
+          </div>
+        ))
+      ) : (
+        <ol className="folder-list">
+          {result.data?.items.map((file) => (
+            <li className="list-row" key={file.id}>
+              <span className="song-number">
+                {parseInt(file.metadata.tags.track ?? "", 10) || "-"}
+              </span>
+              <div>
+                <a href={libraryLink(location, { view: "file", entry: file.id })}>
+                  {file.metadata.tags.title ?? file.relative_path.split("/").at(-1)}
+                </a>
+                {file.metadata.status !== "tagged" && <Badge>{file.metadata.status}</Badge>}
+              </div>
+              <span className="muted">{duration(file.metadata.audio.duration_ms)}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {!result.loading && !result.error && result.data?.items.length === 0 && (
         <Empty>No indexed files on this page.</Empty>
       )}
-      <Pager
-        busy={result.loading || Boolean(result.error)}
-        previous={pages.length > 1 ? () => setPages(pages.slice(0, -1)) : undefined}
-        next={
-          result.data?.length === 50
-            ? () => setPages([...pages, result.data?.at(-1)?.id ?? after])
-            : undefined
-        }
-      />
-    </section>
+      {(pages.length > 1 || next) && (
+        <Pager
+          busy={result.loading || Boolean(result.error)}
+          previous={pages.length > 1 ? () => setPages(pages.slice(0, -1)) : undefined}
+          next={next ? () => setPages([...pages, next]) : undefined}
+        />
+      )}
+    </>
   );
 }
 
 export function LibraryBrowser({
-  locations,
   location,
   view,
   artist,
   album,
   entry,
 }: {
-  locations: Location[];
   location: number;
   view: string;
   artist: number | undefined;
   album: number | undefined;
   entry: number | undefined;
-  readOnly: boolean;
 }) {
   const [pages, setPages] = useState([0]);
   const [revision, setRevision] = useState(0);
   const after = pages.at(-1) ?? 0;
   const artists = view === "artists";
-  const endpoint = artists ? "artists" : "albums";
+  const index = !artist && !album && !entry;
   const result = useResource(async (signal) => {
-    if (album || entry) return [];
-    return request<(LibraryArtist | LibraryAlbum)[]>(
-      `/api/locations/${location}/library/${endpoint}?${query({ after, limit: 50, ...(artist ? { artist } : {}) })}`,
+    if (!artist || album || entry) return [];
+    return request<LibraryAlbum[]>(
+      `/api/locations/${location}/library/albums?${query({ after, limit: 50, artist })}`,
       { signal },
     );
-  }, `${location}:${view}:${artist}:${album}:${entry}:${after}`);
+  }, `${location}:${artist}:${album}:${entry}:${after}`);
   const selected = useResource(
     (signal) =>
       album
@@ -350,135 +380,152 @@ export function LibraryBrowser({
         : Promise.resolve(undefined),
     `${location}:${album}`,
   );
+  const selectedArtist = useResource(
+    (signal) =>
+      artist
+        ? request<LibraryArtist>(`/api/locations/${location}/library/artists/${artist}`, { signal })
+        : Promise.resolve(undefined),
+    `${location}:${artist}`,
+  );
   const coverage = useResource(
     (signal) => request<LibraryCoverage>(`/api/locations/${location}/library/coverage`, { signal }),
     String(location),
   );
+  const albums = result.data ?? [];
+  const artistName = artist ? (selectedArtist.data?.name ?? albums[0]?.artist) : undefined;
+  const current = album && !entry ? selected.data : undefined;
+  const failed = result.error || selected.error || selectedArtist.error || coverage.error;
+  const title = entry
+    ? "Library file"
+    : album
+      ? "Album"
+      : artist
+        ? (artistName ?? "Artist")
+        : artists
+          ? "Artists"
+          : "Albums";
+  const refresh = (
+    <Button
+      variant="secondary"
+      disabled={result.loading || selected.loading || selectedArtist.loading || coverage.loading}
+      onClick={() => {
+        result.refresh();
+        selected.refresh();
+        selectedArtist.refresh();
+        coverage.refresh();
+        setRevision((value) => value + 1);
+      }}
+    >
+      Refresh
+    </Button>
+  );
   return (
     <>
-      <header className={`hero ${artist ? "artist-hero" : ""}`}>
-        <div>
-          <h1>
-            {entry
-              ? "Library file"
-              : (selected.data?.title ??
-                (artist ? "Indexed artist albums" : `Library ${artists ? "artists" : "albums"}`))}
-          </h1>
-          <p>Read-only saved tags. Separate folders do not prove separate or matching editions.</p>
-        </div>
-        <Button
-          variant="secondary"
-          disabled={result.loading || selected.loading || coverage.loading}
-          onClick={() => {
-            result.refresh();
-            selected.refresh();
-            coverage.refresh();
-            setRevision((value) => value + 1);
-          }}
-        >
-          Refresh index view
-        </Button>
-      </header>
-      <label>
-        Library root
-        <select
-          value={location}
-          onChange={(event) => {
-            window.location.hash = libraryLink(Number(event.target.value), {
-              view: artists ? "artists" : "albums",
-            }).slice(1);
-          }}
-        >
-          {locations.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.kind} · {item.root}
-            </option>
-          ))}
-        </select>
-      </label>
-      <Alert error={coverage.error} />
-      {coverage.data && <LibraryCoverageView coverage={coverage.data} />}
-      <Alert error={result.error || selected.error} />
-      {Boolean(result.error || selected.error || coverage.error) && (
+      {current ? (
+        <header className="hero album-hero">
+          <AlbumArt key={`${location}:${current.cover}`} location={location} album={current} />
+          <div>
+            <h1>{current.title}</h1>
+            <p>
+              <a href={libraryLink(location, { view: "albums", artist: current.artist_id })}>
+                {current.artist}
+              </a>{" "}
+              · {songCount(current.file_count)}
+            </p>
+            <div className="actions">
+              <a href={`#/search?${query({ q: current.title })}`}>
+                Find this album in Music catalog
+              </a>
+              <a href={libraryLink(location, { view: "folders", folder: current.folder })}>
+                Show folder
+              </a>
+              {refresh}
+            </div>
+          </div>
+        </header>
+      ) : (
+        <header className="page-heading">
+          <h1>{title}</h1>
+          <div className="actions">
+            {artistName && (
+              <a href={`#/search?${query({ q: artistName })}`}>Find this artist in Music catalog</a>
+            )}
+            {refresh}
+          </div>
+        </header>
+      )}
+      <Alert error={failed} />
+      {Boolean(failed) && (
         <p className="warning">
           Retained responses are older saved evidence. Reload before using them as current
           information.
         </p>
       )}
+      {coverage.data && <ScanStatus coverage={coverage.data} />}
       {entry ? (
-        <LibraryFileDetails
-          key={`${location}:${entry}`}
-          location={location}
-          entry={entry}
-          revision={revision}
-        />
+        <HeaderCard title="File details">
+          <LibraryFileDetails
+            key={`${location}:${entry}`}
+            location={location}
+            entry={entry}
+            revision={revision}
+          />
+        </HeaderCard>
       ) : album ? (
-        selected.data && (
-          <>
-            <p>
-              {selected.data.artist} · {selected.data.folder || "Root folder"} ·{" "}
-              {selected.data.file_count} indexed files
-            </p>
-            <a href={libraryLink(location, { view: "folders", folder: selected.data.folder })}>
-              Open indexed folder
-            </a>
-            <a href="#/library-scans">Open Library scans and backup checks</a>
+        current && (
+          <HeaderCard title="Songs">
             <FilePage
               key={`${location}:${album}:files`}
               location={location}
               album={album}
               revision={revision}
             />
-            <FilePage
-              key={`${location}:${album}:assets`}
-              location={location}
-              album={album}
-              assets
-              revision={revision}
-            />
-          </>
+            <details className="library-other-files">
+              <summary>Other files in this folder</summary>
+              <p className="muted">
+                Saved tags only. Separate folders do not prove separate or matching editions.
+              </p>
+              <FilePage
+                key={`${location}:${album}:assets`}
+                location={location}
+                album={album}
+                assets
+                revision={revision}
+              />
+            </details>
+          </HeaderCard>
         )
+      ) : index ? (
+        <LibraryIndex
+          key={`${location}:${view}`}
+          location={location}
+          artists={artists}
+          revision={revision}
+        />
       ) : (
-        <>
-          {result.loading && <p role="status">Reading indexed {endpoint}…</p>}
-          <div className="library-list">
-            {result.data?.map((item) => (
-              <div className="list-row" key={item.id}>
-                <a
-                  href={libraryLink(
-                    location,
-                    "title" in item
-                      ? { view: "albums", album: item.id }
-                      : { view: "albums", artist: item.id },
-                  )}
-                >
-                  {"title" in item ? item.title : item.name}
-                  {"folder" in item && (
-                    <small>
-                      {item.artist} · {item.folder || "Root folder"}
-                    </small>
-                  )}
-                </a>
-                <span>{item.file_count} files</span>
-              </div>
-            ))}
+        <Shelf title="Albums" icon="disc" look="ledge" wrap>
+          {result.loading && <LoadingState label="Reading albums…" />}
+          <div className="media-grid">
+            <AlbumCards location={location} albums={albums} />
           </div>
           {!result.loading && !result.error && result.data?.length === 0 && (
             <Empty>
-              No indexed {endpoint} on this page. Missing tags or incomplete coverage can hide
-              matches; use Folders to inspect files.
+              No indexed albums on this page. Missing tags or incomplete coverage can hide matches;
+              use Folders to inspect files.
             </Empty>
           )}
-          <Pager
-            busy={result.loading || Boolean(result.error)}
-            previous={pages.length > 1 ? () => setPages(pages.slice(0, -1)) : undefined}
-            next={
-              result.data?.length === 50
-                ? () => setPages([...pages, result.data?.at(-1)?.id ?? after])
-                : undefined
-            }
-          />
-        </>
+          {(pages.length > 1 || result.data?.length === 50) && (
+            <Pager
+              busy={result.loading || Boolean(result.error)}
+              previous={pages.length > 1 ? () => setPages(pages.slice(0, -1)) : undefined}
+              next={
+                result.data?.length === 50
+                  ? () => setPages([...pages, result.data?.at(-1)?.id ?? after])
+                  : undefined
+              }
+            />
+          )}
+        </Shelf>
       )}
     </>
   );

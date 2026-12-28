@@ -1,5 +1,5 @@
 use domus::application::{add_location, library_jpeg_input, refresh_library_folder, scan_location};
-use domus::domain::library::LibraryMatchQuery;
+use domus::domain::library::{LibraryIndexItem, LibraryIndexKind, LibraryMatchQuery};
 use domus::domain::{LibraryPath, Page};
 use domus::infrastructure::store::{Observation, Store};
 use id3::TagLike;
@@ -16,6 +16,16 @@ fn page() -> domus::Result<Page> {
 }
 
 fn mp3(path: &Path, bitrate: u8, artist: Option<&str>, album: Option<&str>) -> TestResult {
+    mp3_with_tags(path, bitrate, artist, album, |_| {})
+}
+
+fn mp3_with_tags(
+    path: &Path,
+    bitrate: u8,
+    artist: Option<&str>,
+    album: Option<&str>,
+    customize: impl FnOnce(&mut id3::Tag),
+) -> TestResult {
     let mut tag = id3::Tag::new();
     tag.set_title("Generated track");
     if let Some(artist) = artist {
@@ -28,6 +38,7 @@ fn mp3(path: &Path, bitrate: u8, artist: Option<&str>, album: Option<&str>) -> T
     tag.set_total_tracks(10);
     tag.set_disc(1);
     tag.set_total_discs(2);
+    customize(&mut tag);
     let mut file = std::fs::File::create(path)?;
     tag.write_to(&mut file, id3::Version::Id3v24)?;
     let kbps = match bitrate {
@@ -191,6 +202,51 @@ fn library_tags_counts_locations_and_read_only_files() -> TestResult {
     assert_eq!(matches.coverage.metadata_files, 6);
     assert_eq!(matches.coverage.metadata_issues, 2);
     assert_eq!(matches.coverage.unobserved_files, 0);
+    assert!(
+        store
+            .library_search_artists(main_id, "ARTIST", page()?)?
+            .iter()
+            .any(|artist| artist.name == "Artist")
+    );
+    assert_eq!(
+        store
+            .library_search_albums(main_id, "ALBUM", page()?)?
+            .iter()
+            .filter(|album| album.title == "Album")
+            .count(),
+        2
+    );
+    let tracks = store.library_search_tracks(main_id, "generated", page()?)?;
+    assert_eq!(tracks.len(), 2);
+    assert!(
+        tracks
+            .iter()
+            .all(|track| track.metadata.tags.title.as_deref() == Some("Generated track"))
+    );
+    assert_eq!(
+        store
+            .library_search_tracks(backup_id, "generated", page()?)?
+            .len(),
+        1
+    );
+    assert!(
+        store
+            .library_search_tracks(main_id, "%", page()?)?
+            .is_empty()
+    );
+    assert!(
+        store
+            .library_search_tracks(main_id, "   ", page()?)
+            .is_err()
+    );
+    let summary = store.library_summary(main_id)?;
+    assert_eq!((summary.artists, summary.albums, summary.songs), (2, 3, 3));
+    assert!(summary.recent_albums[0].id > summary.recent_albums[2].id);
+    assert_eq!(summary.recent_artists.len(), 2);
+    for album in &summary.recent_albums {
+        assert_eq!(album.cover.is_some(), album.folder == "original");
+    }
+    assert_eq!(store.library_summary(backup_id)?.albums, 1);
     assert_eq!(store.location(main_id)?.coverage, "complete");
     assert_eq!(std::fs::read(main.path().join("original/one.mp3"))?, before);
     assert_eq!(
@@ -204,6 +260,149 @@ fn library_tags_counts_locations_and_read_only_files() -> TestResult {
         .library_albums(main_id, None, Page::new(first.id, 1)?)?
         .remove(0);
     assert!(second.id > first.id);
+    Ok(())
+}
+
+#[test]
+fn library_letter_counts_give_offsets_into_name_order() -> TestResult {
+    let state = tempdir()?;
+    let media = tempdir()?;
+    for (index, name) in ["zed", "Ärzte", "beta", "1999", "Alpha", "another"]
+        .into_iter()
+        .enumerate()
+    {
+        let folder = media.path().join(format!("album-{index}"));
+        std::fs::create_dir(&folder)?;
+        mp3(&folder.join("one.mp3"), 9, Some(name), Some(name))?;
+    }
+    let mut store = Store::open(&state.path().join("state.db"))?;
+    let location = add_location(&store, media.path(), "main")?;
+    scan_location(&mut store, location)?;
+
+    let ordered = ["1999", "Alpha", "another", "beta", "zed", "Ärzte"];
+    let artists = store.library_artists_by_name(location, page()?)?;
+    assert_eq!(
+        artists
+            .iter()
+            .map(|row| row.name.as_str())
+            .collect::<Vec<_>>(),
+        ordered
+    );
+    let albums = store.library_albums_by_title(location, page()?)?;
+    assert_eq!(
+        albums
+            .iter()
+            .map(|row| row.title.as_str())
+            .collect::<Vec<_>>(),
+        ordered
+    );
+
+    let letters = store.library_letters(location)?;
+    let buckets = [("#", 1), ("A", 2), ("B", 1), ("Z", 1), ("Other", 1)];
+    for counts in [&letters.artists, &letters.albums] {
+        assert_eq!(
+            counts
+                .iter()
+                .map(|entry| (entry.letter.as_str(), entry.count))
+                .collect::<Vec<_>>(),
+            buckets
+        );
+    }
+    let artist = store.library_artist(location, artists[0].id)?;
+    assert_eq!(artist.name, "1999");
+    assert!(store.library_artist(location, i64::MAX).is_err());
+    // Skip "#" (1) and "A" (2) to start at "B".
+    let from_b = store.library_artists_by_name(location, Page::new(3, 2)?)?;
+    assert_eq!(from_b[0].name, "beta");
+    assert_eq!(from_b[1].name, "zed");
+    assert_eq!(
+        store.library_albums_by_title(location, Page::new(3, 1)?)?[0].title,
+        "beta"
+    );
+    std::fs::create_dir(media.path().join("new"))?;
+    mp3(
+        &media.path().join("new/one.mp3"),
+        9,
+        Some("Added"),
+        Some("Added"),
+    )?;
+    scan_location(&mut store, location)?;
+    for kind in [LibraryIndexKind::Artists, LibraryIndexKind::Albums] {
+        let current = store.library_index(location, kind, Page::new(3, 2)?, Some("B"))?;
+        assert_eq!(current.offset, 4);
+        assert_eq!(current.letters[1].letter, "A");
+        assert_eq!(current.letters[1].count, 3);
+        assert_eq!(
+            current
+                .items
+                .iter()
+                .map(|row| match row {
+                    LibraryIndexItem::Artist(item) => item.name.as_str(),
+                    LibraryIndexItem::Album(item) => item.title.as_str(),
+                })
+                .collect::<Vec<_>>(),
+            ["beta", "zed"]
+        );
+    }
+    std::fs::remove_file(media.path().join("album-2/one.mp3"))?;
+    scan_location(&mut store, location)?;
+    for kind in [LibraryIndexKind::Artists, LibraryIndexKind::Albums] {
+        let removed = store.library_index(location, kind, Page::new(500, 2)?, Some("B"))?;
+        assert_eq!(removed.offset, 4);
+        assert!(!removed.letters.iter().any(|bucket| bucket.letter == "B"));
+        assert_eq!(removed.items.len(), 2);
+    }
+    Ok(())
+}
+
+#[test]
+fn library_album_tracks_order_across_pages_and_persist_the_cursor_sort_key() -> TestResult {
+    let state = tempdir()?;
+    let media = tempdir()?;
+    for (name, disc, track) in [
+        ("a-disc-2.mp3", 2, Some(1)),
+        ("b-track-10.mp3", 1, Some(10)),
+        ("c-track-2.mp3", 1, Some(2)),
+        ("d-track-2.mp3", 1, Some(2)),
+        ("e-unset.mp3", 1, None),
+    ] {
+        mp3_with_tags(
+            &media.path().join(name),
+            9,
+            Some("Artist"),
+            Some("Album"),
+            |tags| {
+                tags.set_disc(disc);
+                if let Some(track) = track {
+                    tags.set_track(track);
+                } else {
+                    tags.remove("TRCK");
+                }
+            },
+        )?;
+    }
+    let mut store = Store::open(&state.path().join("state.db"))?;
+    let location = add_location(&store, media.path(), "main")?;
+    scan_location(&mut store, location)?;
+    let album = store.library_albums(location, None, page()?)?[0].id;
+    let first = store.library_album_tracks(location, album, None, 1)?;
+    let first_track = &first.items[0];
+    assert_eq!(first_track.metadata.tags.track.as_deref(), Some("2/10"));
+    std::fs::remove_file(media.path().join(&first_track.relative_path))?;
+    scan_location(&mut store, location)?;
+    let second = store.library_album_tracks(location, album, first.next.as_deref(), 2)?;
+    assert!(first_track.id < second.items[0].id);
+    assert_eq!(second.items[0].metadata.tags.track.as_deref(), Some("2/10"));
+    assert_eq!(second.items[1].relative_path, "b-track-10.mp3");
+    let third = store.library_album_tracks(location, album, second.next.as_deref(), 2)?;
+    assert_eq!(third.items[0].relative_path, "e-unset.mp3");
+    assert_eq!(third.items[1].relative_path, "a-disc-2.mp3");
+    assert!(third.next.is_none());
+    assert!(
+        store
+            .library_album_tracks(location, album, Some("bad"), 2)
+            .is_err()
+    );
     Ok(())
 }
 
@@ -259,11 +458,14 @@ fn library_scan_ignores_pending_retained_and_restore_folders() -> TestResult {
 fn library_missing_partial_and_multiple_artist_tags_remain_distinct() -> TestResult {
     let state = tempdir()?;
     let media = tempdir()?;
-    mp3(
+    mp3_with_tags(
         &media.path().join("multiple.mp3"),
         9,
         Some("Artist A\0Artist B"),
         Some("Album"),
+        |tags| {
+            tags.remove("TIT2");
+        },
     )?;
     mp3(&media.path().join("partial.mp3"), 9, None, Some("Album"))?;
     let mut untagged = std::fs::File::create(media.path().join("untagged.mp3"))?;
@@ -298,6 +500,14 @@ fn library_missing_partial_and_multiple_artist_tags_remain_distinct() -> TestRes
     );
     assert_eq!(
         store.library_albums(location, None, page()?)?[0].file_count,
+        1
+    );
+    assert_eq!(file("multiple.mp3")?.metadata.tags.title, None);
+    assert_eq!(store.library_summary(location)?.songs, 2);
+    assert_eq!(
+        store
+            .library_search_tracks(location, "generated", page()?)?
+            .len(),
         1
     );
     assert_eq!(entries.len(), 3);
@@ -422,6 +632,42 @@ fn library_scan_scope_and_claims_are_fenced() -> TestResult {
     refresh_library_folder(&mut store, location, &folder)?;
     assert_eq!(store.library_albums(location, None, page()?)?.len(), 1);
     assert_eq!(store.location(location)?.coverage, "unknown");
+    Ok(())
+}
+
+#[test]
+fn library_track_search_upgrade_backfills_saved_titles() -> TestResult {
+    let state = tempdir()?;
+    let media = tempdir()?;
+    mp3(
+        &media.path().join("track.mp3"),
+        9,
+        Some("Artist"),
+        Some("Album"),
+    )?;
+    let database = state.path().join("state.db");
+    let mut store = Store::open(&database)?;
+    let location = add_location(&store, media.path(), "main")?;
+    scan_location(&mut store, location)?;
+    drop(store);
+
+    let old = rusqlite::Connection::open(&database)?;
+    old.execute_batch(
+        "DROP INDEX library_artist_search;
+         DROP INDEX library_album_search;
+         DROP INDEX library_track_search;
+         ALTER TABLE library_metadata DROP COLUMN title_key;
+         PRAGMA user_version=40;",
+    )?;
+    drop(old);
+
+    let store = Store::open(&database)?;
+    let tracks = store.library_search_tracks(location, "GENERATED", page()?)?;
+    assert_eq!(tracks.len(), 1);
+    assert_eq!(
+        tracks[0].metadata.tags.title.as_deref(),
+        Some("Generated track")
+    );
     Ok(())
 }
 

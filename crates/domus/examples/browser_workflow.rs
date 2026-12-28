@@ -6,6 +6,7 @@ use axum::http::{Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use domus::application::{add_location, normalize_album, publish_new_album, scan_location};
+use domus::domain::library::LibraryIndexKind;
 use domus::domain::{AudioFormat, JobState, LibraryPath, OutputSettings, Page};
 use domus::infrastructure::api::{
     ApproveArtwork, ApproveSourceCandidate, CatalogBatchPlanRequest, CatalogPlanRequest,
@@ -832,14 +833,74 @@ impl Fixture {
                 )?);
             }
             ["api", "locations", id, "library", "artists"] if !command => {
-                return json_response(self.store.library_artists(parse(id)?, page)?);
+                let id = parse(id)?;
+                return match optional_integer(query, "offset")? {
+                    Some(offset) => json_response(
+                        self.store
+                            .library_artists_by_name(id, Page::new(offset, page.limit())?)?,
+                    ),
+                    None => json_response(self.store.library_artists(id, page)?),
+                };
             }
-            ["api", "locations", id, "library", "albums"] if !command => {
-                return json_response(self.store.library_albums(
+            ["api", "locations", id, "library", "artists", artist] if method == Method::GET => {
+                return json_response(self.store.library_artist(parse(id)?, parse(artist)?)?);
+            }
+            ["api", "locations", id, "library", "letters"] if !command => {
+                return json_response(self.store.library_letters(parse(id)?)?);
+            }
+            ["api", "locations", id, "library", "index"] if !command => {
+                let kind = match query.get("kind").map(String::as_str) {
+                    Some("artists") => LibraryIndexKind::Artists,
+                    Some("albums") => LibraryIndexKind::Albums,
+                    _ => return Err(Error::InvalidInput("invalid library index kind".into())),
+                };
+                return json_response(self.store.library_index(
                     parse(id)?,
-                    optional_integer(query, "artist")?,
+                    kind,
+                    Page::new(
+                        optional_integer(query, "offset")?.unwrap_or(0),
+                        page.limit(),
+                    )?,
+                    query.get("letter").map(String::as_str),
+                )?);
+            }
+            ["api", "locations", id, "library", "summary"] if !command => {
+                return json_response(self.store.library_summary(parse(id)?)?);
+            }
+            ["api", "locations", id, "library", "search", "artists"] if !command => {
+                return json_response(self.store.library_search_artists(
+                    parse(id)?,
+                    query.get("q").map_or("", String::as_str),
                     page,
                 )?);
+            }
+            ["api", "locations", id, "library", "search", "albums"] if !command => {
+                return json_response(self.store.library_search_albums(
+                    parse(id)?,
+                    query.get("q").map_or("", String::as_str),
+                    page,
+                )?);
+            }
+            ["api", "locations", id, "library", "search", "tracks"] if !command => {
+                return json_response(self.store.library_search_tracks(
+                    parse(id)?,
+                    query.get("q").map_or("", String::as_str),
+                    page,
+                )?);
+            }
+            ["api", "locations", id, "library", "albums"] if !command => {
+                let id = parse(id)?;
+                return match optional_integer(query, "offset")? {
+                    Some(offset) => json_response(
+                        self.store
+                            .library_albums_by_title(id, Page::new(offset, page.limit())?)?,
+                    ),
+                    None => json_response(self.store.library_albums(
+                        id,
+                        optional_integer(query, "artist")?,
+                        page,
+                    )?),
+                };
             }
             ["api", "locations", id, "library", "albums", album] if !command => {
                 return json_response(self.store.library_album(parse(id)?, parse(album)?)?);
@@ -849,6 +910,14 @@ impl Fixture {
                     parse(id)?,
                     parse(album)?,
                     page,
+                )?);
+            }
+            ["api", "locations", id, "library", "albums", album, "tracks"] if !command => {
+                return json_response(self.store.library_album_tracks(
+                    parse(id)?,
+                    parse(album)?,
+                    query.get("cursor").map(String::as_str),
+                    page.limit(),
                 )?);
             }
             ["api", "locations", id, "library", "albums", album, "assets"] if !command => {

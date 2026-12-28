@@ -3,10 +3,12 @@ import type { Location } from "../src/generated/Location";
 import type { LibraryScanPolicy } from "../src/generated/LibraryScanPolicy";
 import type { SaveLibraryScanPolicy } from "../src/generated/SaveLibraryScanPolicy";
 import type { LibraryComparison } from "../src/generated/LibraryComparison";
+import type { LibraryCoverage } from "../src/generated/LibraryCoverage";
 import type { WorkerStatus } from "../src/generated/WorkerStatus";
 import { query, request } from "./api";
 import { useCommand, useResource } from "./hooks";
 import { Alert, Button, Card, Empty, Pager } from "./components/ui";
+import { RootAvailability } from "./Library";
 import { libraryFolder, LibraryFolderList } from "./LibrarySetup";
 import { WorkerRequests } from "./WorkerRequests";
 
@@ -32,6 +34,13 @@ export function LibraryMaintenance({
     locations.find((location) => location.kind === "backup")?.id,
   );
   const primary = locations.find((location) => location.kind === "main");
+  const coverage = useResource(
+    (signal) =>
+      primary
+        ? request<LibraryCoverage>(`/api/locations/${primary.id}/library/coverage`, { signal })
+        : Promise.resolve(undefined),
+    `${primary?.id}:${primary?.coverage}:${primary?.observed_at}`,
+  );
   const backups = locations.filter((location) => location.kind === "backup");
   const blocked = readOnly || command.busy || !primary;
   const scanning = locations.some(
@@ -88,6 +97,7 @@ export function LibraryMaintenance({
             onClick={() => {
               onChanged();
               policy.refresh();
+              coverage.refresh();
             }}
           >
             Refresh scan status
@@ -100,6 +110,17 @@ export function LibraryMaintenance({
           </p>
         )}
         <Alert error={command.error} />
+        {primary && (
+          <details className="library-scan-status" open={Boolean(primary.last_error)}>
+            <summary>Scan details</summary>
+            <Alert error={coverage.error} />
+            {coverage.loading && <p role="status">Reading saved scan details…</p>}
+            {coverage.data && !coverage.loading && !coverage.error && (
+              <ScanEvidence coverage={coverage.data} />
+            )}
+            <RootAvailability key={primary.id} id={primary.id} />
+          </details>
+        )}
       </Card>
       <Card title="Scan schedule">
         <p>
@@ -142,7 +163,12 @@ export function LibraryMaintenance({
                 ))}
               </select>
             </label>
-            {backup !== undefined && primary && <BackupComparison key={backup} id={backup} />}
+            {backup !== undefined && primary && (
+              <>
+                <RootAvailability key={`root-${backup}`} id={backup} />
+                <BackupComparison key={backup} id={backup} />
+              </>
+            )}
           </>
         ) : (
           <Empty>
@@ -151,6 +177,28 @@ export function LibraryMaintenance({
         )}
       </Card>
       {worker && <WorkerRequests status={worker} />}
+    </>
+  );
+}
+
+function ScanEvidence({ coverage }: { coverage: LibraryCoverage }) {
+  return (
+    <>
+      <p>
+        Saved location coverage: {coverage.coverage} ·{" "}
+        {coverage.observed_at === null
+          ? "No complete observation time"
+          : `Observed ${new Date(coverage.observed_at * 1000).toLocaleString()}`}
+      </p>
+      <p>
+        {coverage.metadata_files} file inspections · {coverage.metadata_issues} metadata issues ·{" "}
+        {coverage.unobserved_files} files without current metadata.
+      </p>
+      <p className="muted">
+        Saved observations are not a live availability check. Missing tags, incomplete coverage and
+        no indexed match do not prove absence.
+      </p>
+      {coverage.last_error && <p className="warning">{coverage.last_error}</p>}
     </>
   );
 }

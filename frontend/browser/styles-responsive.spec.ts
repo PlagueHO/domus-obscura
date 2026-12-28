@@ -143,8 +143,8 @@ test("short mobile sidebar scrolls to the account control without shrinking targ
   expect(sidebar.accountFocused).toBe(true);
   expect(sidebar.accountVisible).toBe(true);
   expect(sidebar.accountHeight).toBeGreaterThanOrEqual(44);
-  // Three group headers, five Music links and four utilities.
-  expect(sidebar.controlHeights).toHaveLength(12);
+  // Three group headers, six Music links and four utilities.
+  expect(sidebar.controlHeights).toHaveLength(13);
   expect(sidebar.controlHeights.every((height) => height >= 44)).toBe(true);
   expect(sidebar.scrollHeight).toBeGreaterThan(sidebar.clientHeight);
   expect(sidebar.scrollTop).toBeGreaterThan(0);

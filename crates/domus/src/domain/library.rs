@@ -42,6 +42,7 @@ pub struct LibraryArtist {
     pub file_count: i64,
 }
 
+/// A saved JPEG entry id is used for the album's preview, when available.
 #[derive(Debug, Serialize, ts_rs::TS)]
 pub struct LibraryAlbum {
     pub id: i64,
@@ -50,6 +51,53 @@ pub struct LibraryAlbum {
     pub title: String,
     pub folder: String,
     pub file_count: i64,
+    pub cover: Option<i64>,
+}
+
+/// Items that start with one letter. `#` holds digits and symbols; `Other` sorts after Z.
+#[derive(Debug, Serialize, ts_rs::TS)]
+pub struct LibraryLetter {
+    pub letter: String,
+    pub count: i64,
+}
+
+/// Letter counts in name order, so the counts before a letter are its first row offset.
+#[derive(Debug, Serialize, ts_rs::TS)]
+pub struct LibraryLetters {
+    pub artists: Vec<LibraryLetter>,
+    pub albums: Vec<LibraryLetter>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LibraryIndexKind {
+    Artists,
+    Albums,
+}
+
+#[derive(Debug, Serialize, ts_rs::TS)]
+#[serde(untagged)]
+pub enum LibraryIndexItem {
+    Artist(LibraryArtist),
+    Album(LibraryAlbum),
+}
+
+/// Letter counts, effective page offset and rows from the same saved-index snapshot.
+#[derive(Debug, Serialize, ts_rs::TS)]
+pub struct LibraryIndexPage {
+    pub letters: Vec<LibraryLetter>,
+    pub offset: i64,
+    pub items: Vec<LibraryIndexItem>,
+}
+
+/// Counts and first-found items for one location. "Recent" means first indexed by Domus.
+#[derive(Debug, Serialize, ts_rs::TS)]
+pub struct LibrarySummary {
+    pub artists: i64,
+    pub albums: i64,
+    pub songs: i64,
+    pub recent_artists: Vec<LibraryArtist>,
+    pub recent_albums: Vec<LibraryAlbum>,
 }
 
 #[derive(Debug, Serialize, ts_rs::TS)]
@@ -60,6 +108,12 @@ pub struct LibraryFile {
     pub scan_id: i64,
     pub observed_at: Option<i64>,
     pub metadata: LibraryMetadata,
+}
+
+#[derive(Debug, Serialize, ts_rs::TS)]
+pub struct LibraryTrackPage {
+    pub items: Vec<LibraryFile>,
+    pub next: Option<String>,
 }
 
 #[derive(Debug, Serialize, ts_rs::TS)]

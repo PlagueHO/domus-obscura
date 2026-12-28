@@ -460,6 +460,10 @@ fn replacement_restore_is_state_bound_and_recovers_after_displacing_the_current_
          CREATE UNIQUE INDEX one_main_location ON locations(kind) WHERE kind='main';
          DROP TABLE library_scan_schedule;
          DROP TABLE library_scan_settings;
+         DROP INDEX library_artist_search;
+         DROP INDEX library_album_search;
+         DROP INDEX library_track_search;
+         ALTER TABLE library_metadata DROP COLUMN title_key;
          DROP TABLE tag_review_tracks;
          DROP TABLE tag_reviews;
          DROP TABLE artist_photo_bindings;
@@ -2176,7 +2180,7 @@ fn schema_fifteen_upgrade_preserves_completed_normalization_and_approval() -> Te
     fixture.store = Store::open(&fixture.database)?;
     assert_eq!(
         raw.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?,
-        40
+        41
     );
     assert_eq!(
         raw.query_row(
