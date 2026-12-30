@@ -229,6 +229,10 @@ remain indexed files with diagnostics. Do not reuse browsing header evidence as
 full-stream validation or exact-edition proof. Migration leaves legacy metadata
 unobserved until an explicit scan.
 
+ID3v2.3 and ID3v2.4 frame preservation and read-only flags do not change frame
+encoding. Accept their version-specific status bits during read-only inspection.
+Keep reserved status bits and nonzero frame-format flags rejected before decoding.
+
 Use the physical-scale commands and approval limits in [AGENTS.md](../AGENTS.md)
 and [the scale evidence runbook](physical-scan-scale.md).
 Private test-process transport injection must remain absent from normal builds.

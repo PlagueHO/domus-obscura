@@ -3,7 +3,7 @@ use domus::domain::library::{LibraryIndexItem, LibraryIndexKind, LibraryMatchQue
 use domus::domain::{LibraryPath, Page};
 use domus::infrastructure::store::{Observation, Store};
 use id3::TagLike;
-use std::io::Write;
+use std::io::{Seek, SeekFrom, Write};
 use std::path::Path;
 #[path = "support/private.rs"]
 mod private;
@@ -50,6 +50,101 @@ fn mp3_with_tags(
         let mut frame = vec![0; 144000 * kbps / 44100];
         frame[..4].copy_from_slice(&[0xff, 0xfb, bitrate << 4, 0]);
         file.write_all(&frame)?;
+    }
+    Ok(())
+}
+
+fn mp3_frame_flags(path: &Path, version: id3::Version, flags: [u8; 2]) -> TestResult {
+    mp3(path, 9, Some("Electric Wizard"), Some("Black Masses"))?;
+    let tag = id3::Tag::read_from_path(path)?;
+    tag.write_to_path(path, version)?;
+    let mut file = std::fs::OpenOptions::new().write(true).open(path)?;
+    file.seek(SeekFrom::Start(18))?;
+    file.write_all(&flags)?;
+    Ok(())
+}
+
+#[test]
+fn library_indexes_e_folder_album_with_id3_frame_status_flags() -> TestResult {
+    for (version, status_flags) in [
+        (id3::Version::Id3v23, [0x80, 0x40, 0x20, 0xe0]),
+        (id3::Version::Id3v24, [0x40, 0x20, 0x10, 0x70]),
+    ] {
+        let state = tempdir()?;
+        let media = tempdir()?;
+        let electric = media.path().join("E/ELECTRIC WIZARD/BLACK MASSES");
+        std::fs::create_dir_all(&electric)?;
+        for (index, status) in status_flags.into_iter().enumerate() {
+            mp3_frame_flags(&electric.join(format!("{index}.mp3")), version, [status, 0])?;
+        }
+        for (folder, artist, album) in [
+            (
+                "F/FOREST STREAM/TEARS OF MORTAL SOLITUDE",
+                "Forest Stream",
+                "Tears Of Mortal Solitude",
+            ),
+            (
+                "M/MARILYN MANSON/THE PALE EMPEROR",
+                "Marilyn Manson",
+                "The Pale Emperor",
+            ),
+        ] {
+            let folder = media.path().join(folder);
+            std::fs::create_dir_all(&folder)?;
+            mp3(&folder.join("one.mp3"), 9, Some(artist), Some(album))?;
+        }
+        let track = electric.join("1.mp3");
+        let before = std::fs::read(&track)?;
+        let modified = std::fs::metadata(&track)?.modified()?;
+        let mut store = Store::open(&state.path().join("state.db"))?;
+        let location = add_location(&store, media.path(), "main")?;
+        for _ in 0..2 {
+            scan_location(&mut store, location)?;
+            let summary = store.library_summary(location)?;
+            assert_eq!((summary.artists, summary.albums, summary.songs), (3, 3, 6));
+            let albums = store.library_albums(location, None, page()?)?;
+            let album = albums
+                .iter()
+                .find(|album| album.artist == "Electric Wizard")
+                .ok_or("missing Electric Wizard album")?;
+            assert_eq!(album.title, "Black Masses");
+            assert_eq!(album.folder, "E/ELECTRIC WIZARD/BLACK MASSES");
+            let tracks = store.library_album_files(location, album.id, page()?)?;
+            assert_eq!(tracks.len(), 4);
+            assert!(tracks.iter().all(|track| track.metadata.status == "tagged"));
+        }
+        assert_eq!(std::fs::read(&track)?, before);
+        assert_eq!(std::fs::metadata(&track)?.modified()?, modified);
+    }
+    Ok(())
+}
+
+#[test]
+fn library_id3_rejects_reserved_status_and_format_flags() -> TestResult {
+    for (version, flags) in [
+        (id3::Version::Id3v23, [0x10, 0]),
+        (id3::Version::Id3v24, [0x80, 0]),
+        (id3::Version::Id3v23, [0, 0x80]),
+        (id3::Version::Id3v23, [0, 0x40]),
+        (id3::Version::Id3v24, [0, 0x08]),
+        (id3::Version::Id3v24, [0, 0x04]),
+    ] {
+        let state = tempdir()?;
+        let media = tempdir()?;
+        mp3_frame_flags(&media.path().join("one.mp3"), version, flags)?;
+        let mut store = Store::open(&state.path().join("state.db"))?;
+        let location = add_location(&store, media.path(), "main")?;
+        scan_location(&mut store, location)?;
+        let entries = store.browse(location, &LibraryPath::parse("")?, page()?)?;
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].present);
+        let file = store.library_file(location, entries[0].id)?;
+        assert_eq!(file.metadata.status, "invalid");
+        assert_eq!(
+            file.metadata.error.as_deref(),
+            Some("unsupported ID3 frame flags")
+        );
+        assert!(store.library_albums(location, None, page()?)?.is_empty());
     }
     Ok(())
 }
