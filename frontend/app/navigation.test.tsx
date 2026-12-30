@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ApplicationSidebar } from "./components/ApplicationSidebar";
+import { musicQueryFromRoute } from "./MusicSearchScope";
 
 const sidebar = (collapsed = false, route = "/components") => (
   <ApplicationSidebar
@@ -84,5 +85,12 @@ describe("application navigation shell", () => {
     for (const route of ["/library", "/queue", "/recovery"]) {
       expect(renderToStaticMarkup(sidebar(false, route))).not.toMatch(download);
     }
+  });
+
+  it("restores Library search from default and explicit Explore links", () => {
+    const search = { scope: "library", term: "Saved artist" };
+    expect(musicQueryFromRoute("/library?q=Saved%20artist")).toEqual(search);
+    expect(musicQueryFromRoute("/library?location=1&view=explore&q=Saved+artist")).toEqual(search);
+    expect(musicQueryFromRoute("/library?view=folders&q=Saved+artist")).toBeNull();
   });
 });

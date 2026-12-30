@@ -105,8 +105,7 @@ export function BackendConfiguration({
   const [saveActions, setSaveActions] = useState<HTMLDivElement | null>(null);
   const saveTarget =
     saveFooter && saveActions ? { footer: saveFooter, actions: saveActions } : null;
-  const [accountRefresh, setAccountRefresh] = useState(0);
-  const [artistPhotoRefresh, setArtistPhotoRefresh] = useState(0);
+  const [serviceRefresh, setServiceRefresh] = useState(0);
   useEffect(() => {
     content.current?.scrollTo(0, 0);
   }, [section]);
@@ -158,8 +157,7 @@ export function BackendConfiguration({
         busy: resource.loading || relatedLoading,
         refresh: () => {
           resource.refresh();
-          setAccountRefresh((value) => value + 1);
-          setArtistPhotoRefresh((value) => value + 1);
+          setServiceRefresh((value) => value + 1);
           onRefreshRelated?.();
         },
       }}
@@ -244,7 +242,7 @@ export function BackendConfiguration({
                         <div className="soulseek-card-content">
                           <SoulseekAccount
                             disabled={policyReadOnly || !fresh}
-                            refreshKey={accountRefresh}
+                            refreshKey={serviceRefresh}
                           />
                         </div>
                       </Subcard>
@@ -255,11 +253,14 @@ export function BackendConfiguration({
                       readOnly={policyReadOnly || !fresh}
                       enabled={state.active.services.artist_images.includes("wikimedia-commons")}
                       onChanged={onArtistPhotoChanged}
-                      refreshKey={artistPhotoRefresh}
+                      refreshKey={serviceRefresh}
                     />
                   )}
                   {section === "music_search" && state && (
-                    <MusicSearchSettings readOnly={policyReadOnly || !fresh} />
+                    <MusicSearchSettings
+                      readOnly={policyReadOnly || !fresh}
+                      refreshKey={serviceRefresh}
+                    />
                   )}
                   {section === "music_artwork" && <p>Settings are not available yet.</p>}
                 </ConfigurationCard>

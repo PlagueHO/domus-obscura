@@ -642,14 +642,10 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
     () => musicQueryFromRoute(route) ?? { scope: "artist", term: "" },
   );
   const { term, scope } = searchDraft;
-  useEffect(() => {
-    function syncSearch() {
-      const search = musicQueryFromRoute(window.location.hash.slice(1));
-      if (search) setSearchDraft(search);
-    }
-    window.addEventListener("hashchange", syncSearch);
-    return () => window.removeEventListener("hashchange", syncSearch);
-  }, []);
+  useLayoutEffect(() => {
+    const search = musicQueryFromRoute(route);
+    if (search) setSearchDraft(search);
+  }, [route]);
   const [recent, setRecent] = useState<MusicQuery[]>([]);
   const [problemsOpen, setProblemsOpen] = useState(false);
   const [utility, setUtility] = useState<"account" | null>(null);

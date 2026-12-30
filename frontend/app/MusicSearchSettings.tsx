@@ -5,10 +5,16 @@ import { request } from "./api";
 import { useCommand, useResource } from "./hooks";
 import { Alert, SettingsRow, SettingsSaveButton, Subcard, Switch } from "./components/ui";
 
-export function MusicSearchSettings({ readOnly }: { readOnly: boolean }) {
+export function MusicSearchSettings({
+  readOnly,
+  refreshKey,
+}: {
+  readOnly: boolean;
+  refreshKey: number;
+}) {
   const resource = useResource(
     (signal) => request<MusicSearchState>("/api/system/music-search", { signal }),
-    "music-search-settings",
+    `music-search-settings:${refreshKey}`,
   );
   return (
     <>

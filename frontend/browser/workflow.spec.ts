@@ -8,6 +8,8 @@ import type { PublicationDestination } from "../src/generated/PublicationDestina
 import type { QuestionDetails } from "../src/generated/QuestionDetails";
 import type { ApproveArtwork } from "../src/generated/ApproveArtwork";
 import type { AudioProfile } from "../src/generated/AudioProfile";
+import type { MusicSearchState } from "../src/generated/MusicSearchState";
+import type { SaveMusicSearch } from "../src/generated/SaveMusicSearch";
 import { generatedPhoto } from "../local-test/src/ArtistPhotoTest";
 
 const origin = "http://127.0.0.1:4174";
@@ -124,6 +126,90 @@ test("search reports when the MusicBrainz wait cannot be checked", async ({ page
     page.getByText("Could not check the wait. Try the search again later.").first(),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Search artists again" })).toBeEnabled();
+});
+
+test("search retries a failed settings check before sending a provider request", async ({
+  page,
+}) => {
+  const requests: string[] = [];
+  await page.route("**/api/system/music-search", (route) => {
+    requests.push("settings");
+    return requests.length === 1
+      ? route.fulfill({ status: 503, json: { error: "Generated settings outage" } })
+      : route.fulfill({
+          json: { version: 1, enabled: true, host_enabled: true, discovery_enabled: true },
+        });
+  });
+  await page.route(/\/api\/discovery\/(artists|releases)\?/, (route) => {
+    requests.push("provider");
+    return route.fulfill({ json: { cached: false, data: { count: 0, offset: 0, items: [] } } });
+  });
+  await page.goto("/#/search?q=Browser");
+  await expect(page.getByText("Generated settings outage")).toBeVisible();
+  expect(requests).toEqual(["settings"]);
+  await page.getByRole("button", { name: "Retry music search settings" }).press("Enter");
+  await expect(page.getByText("No artists on this page")).toBeVisible();
+  expect(requests).toEqual(["settings", "settings", "provider"]);
+});
+
+test("Music search refresh recovers a failed read and replaces a stale version", async ({
+  page,
+}) => {
+  let state: MusicSearchState = {
+    version: 1,
+    enabled: true,
+    host_enabled: true,
+    discovery_enabled: true,
+  };
+  let reads = 0;
+  const saves: SaveMusicSearch[] = [];
+  await page.route("**/api/system/music-search", (route) => {
+    const request = route.request();
+    if (request.method() === "GET") {
+      return ++reads === 1
+        ? route.fulfill({ status: 503, json: { error: "Generated settings outage" } })
+        : route.fulfill({ json: state });
+    }
+    const body: SaveMusicSearch = request.postDataJSON();
+    saves.push(body);
+    if (body.expected_version !== state.version) {
+      return route.fulfill({
+        status: 409,
+        json: { error: "Music search settings changed. Refresh before saving." },
+      });
+    }
+    state = { ...state, version: state.version + 1, enabled: body.enabled };
+    return route.fulfill({ json: state });
+  });
+  await page.goto("/#/settings?section=music_search");
+  const dialog = page.getByRole("dialog", { name: "System settings" });
+  const toggle = dialog.getByRole("switch", { name: "Enable MusicBrainz" });
+  const refresh = dialog.getByRole("button", { name: "Refresh settings" });
+  const save = dialog.getByRole("button", { name: "Save", exact: true });
+
+  await expect(dialog.getByText("Generated settings outage")).toBeVisible();
+  await expect(toggle).not.toBeVisible();
+  await refresh.click();
+  await expect(toggle).toBeChecked();
+
+  state = { ...state, version: 2, enabled: false };
+  await toggle.uncheck();
+  await save.click();
+  await expect(
+    dialog.getByText("Music search settings changed. Refresh before saving."),
+  ).toBeVisible();
+  await refresh.click();
+  await expect(toggle).not.toBeChecked();
+  await expect(save).toBeDisabled();
+  await toggle.check();
+  await save.click();
+  await expect(toggle).toBeEnabled();
+  await expect(toggle).toBeChecked();
+  await expect(save).toBeDisabled();
+  expect(saves).toEqual([
+    { expected_version: 1, enabled: false },
+    { expected_version: 2, enabled: true },
+  ]);
 });
 
 test("MusicBrainz settings control search and offer a way to enable it", async ({

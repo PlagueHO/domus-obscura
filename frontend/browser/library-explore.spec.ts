@@ -90,9 +90,13 @@ test("Explore saves the query and keeps paging focus while new results load", as
   await page.route("**/library/search/tracks?**", (route) => route.fulfill({ json: [] }));
   await page.goto("/#/library?location=1&view=explore");
   const search = page.getByRole("searchbox", { name: "Search this library" });
+  const header = page.getByRole("searchbox", { name: "Search music", exact: true });
+  const scope = page.getByRole("combobox", { name: "Search type" });
   const originalHistory = await page.evaluate(() => history.length);
   await search.fill("First artist ");
   await expect(page).toHaveURL(/q=First\+artist$/);
+  await expect(header).toHaveValue("First artist");
+  await expect(scope).toHaveValue("library");
   await expect(search).toHaveValue("First artist ");
   await expect(search).toBeFocused();
   expect(await page.evaluate(() => history.length)).toBe(originalHistory);
@@ -118,10 +122,15 @@ test("Explore saves the query and keeps paging focus while new results load", as
   await expect(results).toBeFocused();
 
   const tabs = page.getByRole("navigation", { name: "Library views" });
+  await header.fill("Album: Pending search");
   await tabs.getByRole("link", { name: "Folders" }).click();
   await expect(page.getByRole("heading", { name: "Folders" })).toBeVisible();
+  await expect(header).toHaveValue("Album: Pending search");
+  await scope.selectOption("album");
   await page.goBack();
   await expect(search).toHaveValue("First artist");
+  await expect(header).toHaveValue("First artist");
+  await expect(scope).toHaveValue("library");
   await expect(results).toContainText("First artist 1");
   await search.fill("");
   await expect(page).not.toHaveURL(/q=/);
