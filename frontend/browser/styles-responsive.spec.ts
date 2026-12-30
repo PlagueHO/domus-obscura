@@ -48,6 +48,9 @@ test("narrow tray overrides win the cascade and reserve the collapsed height", a
     for (const count of [1, 25]) {
       for (let current = 0; current < 4; current++) {
         await collapsedTray(page, current, count);
+        await page.addStyleTag({
+          content: ".tray-bar :is(h2, button) { letter-spacing: 0.12em; }",
+        });
         await expect(page.locator(".tray-bar")).toHaveCSS("flex-wrap", "nowrap");
         await expect(page.locator(".tray-bar h2")).toHaveCSS("font-size", "12.75px");
         await expect(page.locator(".tray-bar .button")).toHaveCSS("white-space", "nowrap");
@@ -73,6 +76,8 @@ test("narrow tray overrides win the cascade and reserve the collapsed height", a
             titleRight: title.right,
             railLeft: rail.left,
             railRight: rail.right,
+            railWidth: rail.width,
+            stepWidth: bounds('.step-rail li:not([data-state="current"])').width,
             buttonLeft: button.left,
             buttonRight: button.right,
             viewportWidth: innerWidth,
@@ -85,6 +90,7 @@ test("narrow tray overrides win the cascade and reserve the collapsed height", a
         expect(geometry.spacerHeight).toBe(geometry.trayHeight);
         expect(geometry.titleRight).toBeLessThanOrEqual(geometry.railLeft);
         expect(geometry.railRight).toBeLessThanOrEqual(geometry.buttonLeft);
+        expect(geometry.railWidth).toBeGreaterThanOrEqual(geometry.stepWidth);
         expect(geometry.buttonRight).toBeLessThanOrEqual(width);
         expect(geometry.documentWidth).toBe(geometry.viewportWidth);
         expect(geometry.lastContentBottom).toBeLessThanOrEqual(geometry.trayTop);

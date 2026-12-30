@@ -3591,6 +3591,8 @@ footer {
   }
   .tray-bar h2 {
     font-size: calc(0.85 * var(--fs-card-heading));
+    flex-shrink: 1;
+    white-space: normal;
   }
   .tray-bar .button {
     flex-shrink: 0;
@@ -3600,6 +3602,9 @@ footer {
     flex: 1 1 0;
     min-width: 0;
     overflow-x: auto;
+  }
+  .tray-bar .step-rail {
+    min-width: calc(2 * var(--space-4));
   }
   .step-rail li {
     flex: 0 0 auto;
