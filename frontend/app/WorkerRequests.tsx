@@ -3,7 +3,7 @@ import type { WorkerStatus } from "../src/generated/WorkerStatus";
 import type { WorkerRequest } from "../src/generated/WorkerRequest";
 import { request } from "./api";
 import { useCommand, useResource } from "./hooks";
-import { Alert, Button } from "./components/ui";
+import { Alert, Button, SavedError } from "./components/ui";
 
 export function WorkerRequests({ status, job }: { status: WorkerStatus; job?: number }) {
   const [pages, setPages] = useState([0]);
@@ -50,7 +50,7 @@ export function WorkerRequests({ status, job }: { status: WorkerStatus; job?: nu
               ? ` · location ${item.operation.location_id}`
               : ` · album ${item.operation.job_id}, plan ${item.operation.plan_version}`}
           </p>
-          {item.last_error && <p className="warning">{item.last_error}</p>}
+          <SavedError message={item.last_error} />
           {["waiting", "failed"].includes(item.state) && (
             <div className="actions">
               <Button

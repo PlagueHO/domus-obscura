@@ -6,9 +6,10 @@ import type { QueueSelection } from "../../src/generated/QueueSelection";
 import { request } from "../api";
 import { useCommand } from "../hooks";
 import { visibleJobs } from "../state";
-import { Alert, Button, Cover, Empty, HeaderCard } from "./ui";
+import { Alert, Button, Cover, Empty } from "./ui";
 import { ArtistPhoto } from "../ArtistPhoto";
 import { SelectAlbum } from "../AlbumSelection";
+import { Shelf, toneFor } from "../LibraryCards";
 
 export type IconName =
   | "home"
@@ -90,23 +91,6 @@ export function Icon({ name }: { name: IconName }) {
   );
 }
 
-export function FocusHeader({ onSearch }: { onSearch: () => void }) {
-  return (
-    <header className="focus-header">
-      <div>
-        <h1>Find music to download</h1>
-        <p>Search for an artist or album to start a download.</p>
-        <p className="focus-flow">Search · Choose an edition · Download</p>
-        <Button onClick={onSearch}>
-          <Icon name="search" />
-          Start a search
-        </Button>
-      </div>
-      <FocusArt />
-    </header>
-  );
-}
-
 const drawnCovers = ["planet", "green", "blue"] as const;
 
 export function DrawnCover({ variant }: { variant: (typeof drawnCovers)[number] }) {
@@ -167,11 +151,22 @@ export function FocusArt({ covers = [] }: { covers?: string[] }) {
 
 export function ArtistCard({ artist }: { artist: CatalogArtist }) {
   return (
-    <article className="media-card artist-card">
-      <ArtistPhoto key={artist.id} id={artist.id} title={artist.name} />
+    <article
+      className={`library-card artist-portrait artist-card card-medium tone-${toneFor(artist.id)}`}
+    >
+      <ArtistPhoto
+        key={artist.id}
+        id={artist.id}
+        title={artist.name}
+        fallback={
+          <div className="monogram" aria-hidden="true">
+            {Array.from(artist.name)[0]?.toLocaleUpperCase()}
+          </div>
+        }
+      />
       <a className="card-text" href={`#/artist/${encodeURIComponent(artist.id)}`}>
-        <strong>{artist.name}</strong>
-        <span>
+        <strong title={artist.name}>{artist.name}</strong>
+        <span title={artist.disambiguation ?? undefined}>
           {[artist.country, artist.kind, artist.disambiguation].filter(Boolean).join(" · ") ||
             "Artist"}
         </span>
@@ -182,15 +177,22 @@ export function ArtistCard({ artist }: { artist: CatalogArtist }) {
 
 export function AlbumCard({ release }: { release: CatalogReleaseSummary }) {
   return (
-    <article className="album-choice">
-      <a className="media-card album-card" href={`#/album/${encodeURIComponent(release.id)}`}>
-        <Cover title={release.title} />
-        <strong title={release.title}>{release.title}</strong>
-        <span title={release.artist}>{release.artist}</span>
-        <small title={release.disambiguation ?? undefined}>
-          {[release.date, release.country, release.disambiguation].filter(Boolean).join(" · ") ||
-            "Exact edition"}
-        </small>
+    <article className="album-choice card-medium">
+      <a
+        className={`library-card album-sleeve album-card card-medium tone-${toneFor(release.id)}`}
+        href={`#/album/${encodeURIComponent(release.id)}`}
+      >
+        <div className="album-art">
+          <Cover title={release.title} />
+        </div>
+        <div className="card-text">
+          <strong title={release.title}>{release.title}</strong>
+          <span title={release.artist}>{release.artist}</span>
+          <small title={release.disambiguation ?? undefined}>
+            {[release.date, release.country, release.disambiguation].filter(Boolean).join(" · ") ||
+              "Exact edition"}
+          </small>
+        </div>
       </a>
       <SelectAlbum release={release} />
     </article>
@@ -566,12 +568,14 @@ export function HomeQueue({
   const [expanded, setExpanded] = useState<boolean>();
   const open = expanded ?? groups.attention.length > 0;
   return (
-    <HeaderCard
+    <Shelf
       title="Download queue"
-      className={`home-queue ${groups.attention.length ? "attention-card" : ""}`}
-      actions={
+      icon="download"
+      tone={groups.attention.length ? "amber" : "violet"}
+      wrap
+      action={
         <>
-          <span className="queue-summary">
+          <span className={`queue-summary${groups.attention.length ? " attention" : ""}`}>
             {groups.attention.length
               ? `${groups.attention.length} need your input`
               : `${groups.active.length} in progress · ${groups.finished.length} finished`}
@@ -583,23 +587,25 @@ export function HomeQueue({
         </>
       }
     >
-      {open && (
-        <>
-          <ul className="queue-rows">
-            {[...groups.attention, ...groups.active].slice(0, 5).map((job) => (
-              <JobRow
-                key={`${job.id}:${job.plan_version}:${job.state}`}
-                job={job}
-                onChanged={onChanged}
-                disabled={disabled}
-              />
-            ))}
-          </ul>
-          {!groups.attention.length && !groups.active.length && (
-            <Empty>No active requests on the loaded queue page.</Empty>
-          )}
-        </>
-      )}
-    </HeaderCard>
+      <div className="shelf-body">
+        {open && (
+          <>
+            <ul className="queue-rows">
+              {[...groups.attention, ...groups.active].slice(0, 5).map((job) => (
+                <JobRow
+                  key={`${job.id}:${job.plan_version}:${job.state}`}
+                  job={job}
+                  onChanged={onChanged}
+                  disabled={disabled}
+                />
+              ))}
+            </ul>
+            {!groups.attention.length && !groups.active.length && (
+              <Empty>No active requests on the loaded queue page.</Empty>
+            )}
+          </>
+        )}
+      </div>
+    </Shelf>
   );
 }

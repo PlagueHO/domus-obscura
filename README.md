@@ -129,7 +129,8 @@ use the saved origin and review configured startup effects. Existing configurati
 and interrupted `.config.json.pending` files are not replaced automatically.
 Without `config.json`, nonempty selected storage is refused before SQLite opens.
 Previous layouts are not adopted or moved. Select an empty directory for fresh setup.
-Provider services are disabled and system settings are read-only in a fresh default configuration.
+Fresh setup enables MusicBrainz search and metadata. Other provider services are
+disabled and system settings are read-only.
 For a production service, use `domus serve --require-config` with `DOMUS_ROOT`,
 or pass the existing configuration file explicitly. An absent or invalid
 production configuration then fails startup.

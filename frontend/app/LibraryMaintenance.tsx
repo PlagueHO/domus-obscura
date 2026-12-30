@@ -7,7 +7,7 @@ import type { LibraryCoverage } from "../src/generated/LibraryCoverage";
 import type { WorkerStatus } from "../src/generated/WorkerStatus";
 import { query, request } from "./api";
 import { useCommand, useResource } from "./hooks";
-import { Alert, Button, Card, Empty, Pager } from "./components/ui";
+import { Alert, Button, Card, Empty, Pager, SavedError } from "./components/ui";
 import { RootAvailability } from "./Library";
 import { libraryFolder, LibraryFolderList } from "./LibrarySetup";
 import { WorkerRequests } from "./WorkerRequests";
@@ -198,7 +198,7 @@ function ScanEvidence({ coverage }: { coverage: LibraryCoverage }) {
         Saved observations are not a live availability check. Missing tags, incomplete coverage and
         no indexed match do not prove absence.
       </p>
-      {coverage.last_error && <p className="warning">{coverage.last_error}</p>}
+      <SavedError message={coverage.last_error} />
     </>
   );
 }
@@ -253,11 +253,7 @@ function ScanSchedule({
           ? "No automatic scan is scheduled."
           : `Next scheduled check: ${new Date(policy.next_due * 1000).toLocaleString()}. Missed runs wait for the worker; they are not replayed in a burst.`}
       </p>
-      {policy.last_error && (
-        <p className="warning" role="status">
-          {policy.last_error}
-        </p>
-      )}
+      <SavedError message={policy.last_error} />
       <Alert error={command.error} />
       <Button
         type="submit"

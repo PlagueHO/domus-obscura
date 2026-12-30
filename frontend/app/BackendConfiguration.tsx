@@ -17,6 +17,7 @@ import {
 import { Icon } from "./components/Media";
 import { SoulseekAccount } from "./SoulseekAccount";
 import { ArtistPhotoBindings } from "./ArtistPhotoBindings";
+import { MusicSearchSettings } from "./MusicSearchSettings";
 import { configurationSections } from "./backend-configuration-state";
 
 const providerSections = [
@@ -257,9 +258,10 @@ export function BackendConfiguration({
                       refreshKey={artistPhotoRefresh}
                     />
                   )}
-                  {(section === "music_search" || section === "music_artwork") && (
-                    <p>Settings are not available yet.</p>
+                  {section === "music_search" && state && (
+                    <MusicSearchSettings readOnly={policyReadOnly || !fresh} />
                   )}
+                  {section === "music_artwork" && <p>Settings are not available yet.</p>}
                 </ConfigurationCard>
               </div>
               <div hidden={section !== "music_output"}>

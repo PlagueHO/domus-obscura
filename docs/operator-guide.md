@@ -181,7 +181,11 @@ On Linux:
 On a fresh first launch, open `http://127.0.0.1:8080`. With no saved configuration,
 the command creates explicit `single_user` anonymous HTTP on loopback with the
 fixed `_anonymous` identity. It needs no certificate, Azure, DNS, or Entra setup.
-Provider services are disabled and system settings are read-only by default.
+MusicBrainz search and metadata are enabled by default. Other provider services
+are disabled, and system settings are read-only.
+To change MusicBrainz access in System settings > Music search, an operator must
+first permit system settings edits in the host configuration. The setting does
+not override a provider disabled in the host configuration.
 
 First launch uses `%LOCALAPPDATA%\DomusObscura` on Windows and
 `$XDG_DATA_HOME/domus-obscura` on Linux. An unset or empty `XDG_DATA_HOME` selects
@@ -598,6 +602,7 @@ Use only the restore procedure and a compatible, verified backup. Do not reset
 | Condition                                             | Safe action                                                                                                                             | Do not                                                                                                         |
 | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | Missing drive, denied access, or changed root binding | Restore access to the original root. Review recorded errors and incomplete scan coverage before explicit retry.                         | Create a replacement empty root, copy a marker, or treat unreadable coverage as confirmed absence.             |
+| MusicBrainz is busy                                   | Search again. Domus already sent the request up to three times. No backoff builds up.                                                   | Treat it as a limit on this computer or change the request rate.                                               |
 | Provider timed backoff                                | Wait for its saved interval. Restart retains the delay.                                                                                 | Clear locks/cache or restart repeatedly to shorten it.                                                         |
 | Unsupported provider pause                            | Inspect provider status and reason. Use the matching explicit resume action after review.                                               | Clear an ordinary timed delay, adopt a live owner, or assume resume sends a request.                           |
 | Failed/waiting worker request                         | Save an offered answer if needed, apply its separate recovery action, then explicitly retry the saved request.                          | Treat HTTP 202 or a saved answer as completion; automatically retry on restart.                                |

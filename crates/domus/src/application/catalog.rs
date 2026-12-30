@@ -1,5 +1,5 @@
 use crate::domain::{AudioFormat, AudioProfile, CatalogRelease};
-use crate::infrastructure::catalog::{CatalogQuery, CatalogReply, CatalogResult};
+use crate::infrastructure::catalog::{BUSY, CatalogQuery, CatalogReply, CatalogResult};
 use crate::infrastructure::store::{CatalogPermit, PlanRequest, Store, StoredPlan};
 use crate::{Error, Result};
 use serde::Deserialize;
@@ -90,7 +90,8 @@ pub fn complete_catalog<T>(
         } else {
             let reason = match reply.status {
                 404 => "MusicBrainz record was not found",
-                429 | 503 => "MusicBrainz is rate limited or temporarily unavailable",
+                429 => "MusicBrainz returned HTTP 429: the request was rate limited",
+                503 => "MusicBrainz returned HTTP 503: it may be rate limited or unavailable",
                 _ => "MusicBrainz returned an unsupported response status",
             };
             Err(Error::Catalog {
@@ -114,7 +115,12 @@ pub fn complete_catalog<T>(
             })
         }
         Err(error) => {
-            let completion = store.complete_catalog_request(permit, retry, None)?;
+            // A busy server is not this client's fault: keep only its wait, with no escalation.
+            let completion = if matches!(&error, Error::Catalog { reason, .. } if *reason == BUSY) {
+                store.complete_overloaded_catalog_request(permit, retry)?
+            } else {
+                store.complete_catalog_request(permit, retry, None)?
+            };
             match error {
                 Error::Catalog { reason, .. } => Err(Error::Catalog {
                     reason,

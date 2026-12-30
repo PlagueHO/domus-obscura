@@ -13,12 +13,156 @@ import { generatedPhoto } from "../local-test/src/ArtistPhotoTest";
 const origin = "http://127.0.0.1:4174";
 const guards = { Origin: origin, "x-domus-csrf": "1" };
 
-test("artist photo management does not depend on music search", async ({ page }) => {
+test("search reports the MusicBrainz wait and checks before allowing another retry", async ({
+  page,
+}) => {
+  let statusReads = 0;
+  let searchRequests = 0;
+  await page.route("**/api/discovery/status", (route) => {
+    statusReads++;
+    const waiting = statusReads <= 1;
+    return route.fulfill({
+      json: {
+        state: waiting ? "backoff" : "available",
+        retry_after_seconds: waiting ? 1 : 0,
+        known_retry_after_seconds: waiting ? 1 : 0,
+        failures: 1,
+      },
+    });
+  });
+  await page.route(/\/api\/discovery\/(artists|releases)\?/, (route) => {
+    searchRequests++;
+    return route.fulfill({
+      status: 503,
+      headers: { "Retry-After": "1" },
+      json: {
+        error: "MusicBrainz returned HTTP 429: the request was rate limited",
+        provider_state: "backoff",
+      },
+    });
+  });
+  await page.goto("/#/search?q=Browser");
+  const artists = page.getByRole("button", { name: "Search artists again" });
+  await expect(artists).toBeDisabled();
+  await expect(page.getByText(/New MusicBrainz requests must wait at least/)).toHaveCount(1);
+  await expect(artists).toBeEnabled({ timeout: 10000 });
+  await expect(page.getByText(/The wait has ended/)).toHaveCount(1);
+  expect(searchRequests).toBe(1);
+});
+
+test("top search uses only the selected source or command", async ({ page }) => {
+  const requests: string[] = [];
+  await page.route(/\/api\/discovery\/(artists|releases)\?/, (route) => {
+    requests.push(new URL(route.request().url()).pathname);
+    return route.continue();
+  });
+  await page.goto("/");
+  const header = page.getByRole("searchbox", { name: "Search music", exact: true });
+  const scope = page.locator(".orbit-search").getByRole("combobox", { name: "Search type" });
+  await expect(scope).toHaveValue("artist");
+  await header.fill("Browser");
+  const viewport = page.viewportSize()!;
+  for (const width of [375, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    const form = page.locator(".orbit-search");
+    const field = (await header.boundingBox())!;
+    const picker = (await scope.boundingBox())!;
+    const bounds = (await form.boundingBox())!;
+    expect(field.width).toBeGreaterThan(60);
+    expect(field.x + field.width).toBeLessThan(picker.x);
+    expect(picker.x + picker.width).toBeLessThan(bounds.x + bounds.width);
+    await form.screenshot({ path: test.info().outputPath(`search-${width}.png`) });
+  }
+  await page.setViewportSize(viewport);
+  await header.press("Enter");
+  await expect(page.locator(".artist-card a").first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Albums and exact editions" })).toHaveCount(0);
+  expect(requests).toEqual(["/api/discovery/artists"]);
+
+  await scope.selectOption("album");
+  await header.press("Enter");
+  await expect(
+    page.getByRole("button", { name: "Select Browser Album 1", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("region", { name: "Possible local matches" })).toHaveCount(0);
+  expect(requests).toEqual(["/api/discovery/artists", "/api/discovery/releases"]);
+
+  const local = page.waitForResponse("**/library/search/artists?**");
+  await header.fill("Library:Browser");
+  await header.press("Enter");
+  await expect(page).toHaveURL(/#\/library\?q=Browser$/);
+  await expect(
+    page.getByRole("heading", { name: "Your Music library", exact: true }),
+  ).toBeVisible();
+  expect((await local).ok()).toBe(true);
+  expect(requests).toHaveLength(2);
+
+  await header.fill("Artist:Browser");
+  await header.press("Enter");
+  await expect(page.locator(".artist-card a").first()).toBeVisible();
+  await expect(scope).toHaveValue("artist");
+  expect(requests.at(-1)).toBe("/api/discovery/artists");
+  await page.goBack();
+  await expect(page).toHaveURL(/#\/library\?q=Browser$/);
+  await expect(scope).toHaveValue("library");
+});
+
+test("search reports when the MusicBrainz wait cannot be checked", async ({ page }) => {
+  await page.route("**/api/discovery/status", (route) =>
+    route.fulfill({ status: 503, json: { error: "Status unavailable" } }),
+  );
+  await page.route(/\/api\/discovery\/(artists|releases)\?/, (route) =>
+    route.fulfill({
+      status: 503,
+      headers: { "Retry-After": "1" },
+      json: { error: "Provider unavailable", provider_state: "backoff" },
+    }),
+  );
+  await page.goto("/#/search?q=Browser");
+  await expect(page.getByRole("button", { name: "Search artists again" })).toBeDisabled();
+  await expect(
+    page.getByText("Could not check the wait. Try the search again later.").first(),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Search artists again" })).toBeEnabled();
+});
+
+test("MusicBrainz settings control search and offer a way to enable it", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({
+    width: testInfo.project.name === "narrow" ? 375 : 1280,
+    height: 900,
+  });
+  await page.goto("/#/search?q=Browser");
+  await expect(page.getByRole("heading", { name: "Artists" })).toBeVisible();
+  await page.goto("/#/settings?section=music_search");
+  const dialog = page.getByRole("dialog", { name: "System settings" });
+  const toggle = dialog.getByRole("switch", { name: "Enable MusicBrainz" });
+  await expect(toggle).toBeChecked();
+  await toggle.uncheck();
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(toggle).not.toBeChecked();
+  await expect(dialog.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await dialog.getByRole("button", { name: "Close settings" }).click();
+  await expect(page.getByText("Music search is disabled")).toBeVisible();
+  await page.getByRole("link", { name: "Open Music Search settings" }).click();
+  await expect(toggle).not.toBeChecked();
+  await toggle.check();
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(toggle).toBeChecked();
+  await dialog.getByRole("button", { name: "Close settings" }).click();
+  await expect(page.getByRole("heading", { name: "Artists" })).toBeVisible();
+});
+
+test("artist photo management does not depend on music search", async ({ page }, testInfo) => {
   await page.route("**/api/discovery/**", (route) =>
     route.fulfill({ status: 503, json: { error: "Generated search outage" } }),
   );
   await page.route("**/api/system/artist-photos?*", (route) => route.fulfill({ json: [] }));
   await page.goto("/");
+  if (testInfo.project.name === "narrow") {
+    await page.getByRole("button", { name: "Manage", exact: true }).click();
+  }
   await page.getByRole("link", { name: "Artist photos", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Artist photos", exact: true })).toBeVisible();
   await expect(page.getByText("No artist photos are linked.")).toBeVisible();
@@ -188,7 +332,7 @@ test("startup wizard saves missing output policy without scanning media", async 
   ).toBeVisible();
   await page.screenshot({ path: test.info().outputPath("setup-wizard.png"), fullPage: true });
   await page.getByRole("button", { name: "Return to main window", exact: true }).click();
-  await page.getByRole("link", { name: "Browse the indexed library", exact: true }).click();
+  await page.getByRole("link", { name: "Library", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Your Music library", exact: true }),
   ).toBeVisible();
@@ -308,11 +452,12 @@ test.beforeEach(async ({ page, browser }) => {
 
 async function selectAlbums(page: Page, count = 1, backup = false, profile?: AudioProfile) {
   await page.goto("/");
-  await page.getByRole("searchbox").fill("Browser");
-  await page.getByRole("searchbox").press("Enter");
-  await page.getByRole("button", { name: "Select Browser Album 1", exact: true }).click();
+  const search = page.getByRole("searchbox", { name: "Search music", exact: true });
+  await search.fill("Browser");
+  await search.press("Enter");
   await page.locator(".artist-card a").click();
   await expect(page.getByRole("heading", { name: "Browser Artist", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Select Browser Album 1", exact: true }).click();
   if (count === 2)
     await page.getByRole("button", { name: "Select Browser Album 2", exact: true }).click();
   await page.screenshot({ path: test.info().outputPath("artist.png") });
@@ -445,8 +590,7 @@ for (const format of ["mp3", "flac"] as const) {
       for (const title of ["First Light", "Second Signal", "Third Return"])
         await expect(page.getByRole("link", { name: title, exact: true })).toBeVisible();
       await page.getByRole("link", { name: "Third Return", exact: true }).click();
-      await expect(page.getByRole("heading", { name: "Library file", exact: true })).toBeVisible();
-      await expect(page.getByText("Third Return", { exact: true })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Third Return", exact: true })).toBeVisible();
       await verifyOutput(page, 1, { multiDisc: true, format, backup });
     });
   }
@@ -481,8 +625,8 @@ test("search, persistent multi-selection and separate approvals publish generate
   await page.goto("/#/library?location=1&view=artists");
   await expect(page.getByRole("heading", { name: "Artists", exact: true })).toBeVisible();
   await expect(page.getByText("Browser Artist", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "B", exact: true }).click();
-  await expect(page.locator("#library-letter-B")).toBeFocused();
+  // A short list has no letter index.
+  await expect(page.getByRole("navigation", { name: "Jump to letter" })).toHaveCount(0);
   await page.getByRole("link", { name: /^Browser Artist \d+ songs?$/ }).click();
   await expect(page.getByRole("heading", { name: "Browser Artist", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Refresh", exact: true })).toBeEnabled();
@@ -490,8 +634,7 @@ test("search, persistent multi-selection and separate approvals publish generate
   await page.locator(".media-grid a").filter({ hasText: "Browser Album 1" }).click();
   await expect(page.getByRole("heading", { name: "Browser Album 1", exact: true })).toBeVisible();
   await page.getByRole("link", { name: "Generated Track", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Library file", exact: true })).toBeVisible();
-  await expect(page.getByText("Generated Track", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Generated Track", exact: true })).toBeVisible();
   await verifyOutput(page);
   await page.screenshot({ path: test.info().outputPath("library.png"), fullPage: true });
 });
@@ -507,7 +650,7 @@ test("unknown job creation is never retried", async ({ page }) => {
     await route.fetch();
     await route.abort("connectionreset");
   });
-  await page.goto("/#/search?q=Browser");
+  await page.goto("/#/search?q=Browser&type=album");
   await page.getByRole("button", { name: "Select Browser Album 1", exact: true }).click();
   const selection = await openSelection(page);
   await selection.getByRole("checkbox", { name: /^main/ }).check();
@@ -546,7 +689,7 @@ test("lost batch response is reconciled without a second submission or new jobs"
     await route.fetch();
     await route.abort("connectionreset");
   });
-  await page.goto("/#/search?q=Browser");
+  await page.goto("/#/search?q=Browser&type=album");
   await page.getByRole("button", { name: "Select Browser Album 1", exact: true }).click();
   const selection = await openSelection(page);
   await selection.getByRole("checkbox", { name: /^main/ }).check();
@@ -577,7 +720,7 @@ test("an inspected mismatched batch can be removed without creating or retrying 
     await route.fetch({ postData: JSON.stringify(body) });
     await route.abort("connectionreset");
   });
-  await page.goto("/#/search?q=Browser");
+  await page.goto("/#/search?q=Browser&type=album");
   await page.getByRole("button", { name: "Select Browser Album 1", exact: true }).click();
   await page.getByRole("button", { name: "Select Browser Album 2", exact: true }).click();
   let selection = await openSelection(page);
@@ -608,7 +751,7 @@ test("an inspected mismatched batch can be removed without creating or retrying 
   selection = await openSelection(page);
   await selection.getByRole("button", { name: "Remove inspected batch from selection" }).click();
   await expect(page.getByRole("region", { name: /^Selected albums/ })).toHaveCount(0);
-  await page.goto("/#/search?q=Browser");
+  await page.goto("/#/search?q=Browser&type=album");
   await expect(
     page.getByRole("button", { name: "Select Browser Album 1", exact: true }),
   ).toBeEnabled();
@@ -754,7 +897,7 @@ test("one stale album rejects the full batch and manual reconciliation preserves
     body.albums[1]!.request.expected_version = 99;
     await route.continue({ postData: JSON.stringify(body) });
   });
-  await page.goto("/#/search?q=Browser");
+  await page.goto("/#/search?q=Browser&type=album");
   await page.getByRole("button", { name: "Select Browser Album 1", exact: true }).click();
   await page.getByRole("button", { name: "Select Browser Album 2", exact: true }).click();
   const selection = await openSelection(page);
@@ -781,7 +924,7 @@ test("loading, failed and empty metadata never appear as current evidence", asyn
     await wait;
     await route.continue();
   });
-  await page.goto("/#/search?q=Browser");
+  await page.goto("/#/search?q=Browser&type=album");
   await expect(page.getByText("Searching albums", { exact: false })).toBeVisible();
   release!();
   await expect(
@@ -811,7 +954,7 @@ test("loading, failed and empty metadata never appear as current evidence", asyn
   await control(page, "/__fixture/incomplete");
   await page.goto("/#/library?location=1&view=artists");
   await expect(page.getByText("incomplete", { exact: false }).first()).toBeVisible();
-  await page.getByRole("button", { name: "Open notifications", exact: true }).click();
+  await page.getByRole("button", { name: /^Open notifications/ }).click();
   await expect(
     page.getByRole("complementary", { name: "Notifications", exact: true }),
   ).toBeVisible();

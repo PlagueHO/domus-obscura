@@ -21,15 +21,22 @@ Rules for every screen in `frontend/app`. Adapted from the M365 app-ui-starter p
 | Sidebar   | 20px icons in 32px targets. Tooltip and `aria-label` on each.                     |
 | Colour    | Variables only. No new hex in components. Colour carries meaning, not decoration. |
 | Outlines  | Solid, shaded. Never dashed or dotted. No all-caps text.                          |
+| Blending  | Keep card tints faint (about 3% to 16%) and use outlines sparingly.               |
 
 ## Vocabulary
 
-`Button`, `Card`, `HeaderCard`, `Subcard`, `InsetSubcard`, `Alert`, `Empty`, `EmptyState`, `LoadingState`, `Badge`, `StatusBadge`, `SettingsRow`, `TextField`, `StatTile`, `Check`, `Pager`, `Cover`, `FolderPicker`. Reuse these primitives first. Add a primitive and a Component library example only when they solve a repeated need that existing primitives do not meet.
+`Button`, `Card`, `HeaderCard`, `Subcard`, `InsetSubcard`, `Alert`, `Notice`, `SavedError`, `Empty`, `EmptyState`, `LoadingState`, `Badge`, `StatusBadge`, `SettingsRow`, `TextField`, `StatTile`, `Check`, `Pager`, `Cover`, `FolderPicker`. Reuse these primitives first. Add a primitive and a Component library example only when they solve a repeated need that existing primitives do not meet.
 
-- Page: heading, description, then cards.
-- Shelf: a sideways row of cards with a title, an icon and an optional link. Its looks are `open`, `wash`, `ledge` and `spotlight`. Its tones are violet, coral and amber. Use it for browsing covers, not for forms or status. It has no header band. Set `wrap` to use rows instead of a sideways track.
+- Page: a compact heading with its actions, then content. One system font for headings. Refresh is a round icon button.
+- Navigation: Music shows Download, Library, Recovery, Library scans, Artist photos and Decisions. Component library has no link; open `#/components`. At 700px and less, a bottom bar replaces the sidebar with Download, Library, Manage, Settings and Account. Manage opens a menu that also holds Diagnostics.
+- Shelf: a sideways row of cards with a title, an icon and an optional link. Its looks are `open`, `ledge` and `spotlight`. Its tones are violet, coral and amber. Use it for browsing covers, not for forms or status, except on the Download page. It has no header band and no background wash. Set `wrap` to use rows instead of a sideways track.
+- Download and Library Explore use the same `MusicSearchCard`: title, naturally wrapped subtitle, compact `TextField`, a Search button and cover art. Download searches online services on submit. Explore searches the saved library as you type. Search runs the current text immediately or refreshes the current view.
+- Below the Download search card are shelves for the download queue, recent searches and artists from the primary library. Show each shelf only when it has items. Recent searches are up to 8 compact tiles. An artist card searches the catalog for that artist. The queue shelf turns amber when a request needs input.
 - AlbumCard looks are Sleeve (default), Poster and Stack. ArtistCard looks are Portrait (default), Banner and Chip. Each has small, medium and large sizes. Use `ledge` shelves only with medium Sleeve cards.
-- Letter index: a long name list in first-letter groups with a letter selector on the right. The selector stays visible during scrolling and disables letters with no items. Resolve letter jumps, group counts and rows from the same saved-index read. Use it for All artists and All albums only.
+- Header search defaults to MusicBrainz artists. The selector on the right also offers Album and Library. Start a query with `Artist:`, `Album:` or `Library:` to override that selection. Library opens the local index in Explore. The Download card offers only Artist and Album.
+- Search results start with a small card that shows only the searched text. Show one shelf: coral for artists or violet for albums and editions. Keep possible library tag matches on detail pages, not in the results. Put page arrows and search again as round icon buttons in the shelf header. Put the album select icon on the cover. Shelves wrap and use medium Portrait or Sleeve cards. Show artist photos whole with their credit; show the monogram when there is no photo.
+- The Library file view uses the Library hero with the song title, then shelves for song tags (violet), audio (coral) and file (amber). Each value is a tile. Files that are not audio show only the file shelf.
+- Letter index: a long name list in first-letter groups with a letter selector on the right. The selector stays visible during scrolling and disables letters with no items. Resolve letter jumps, group counts and rows from the same saved-index read. Use it for All artists and All albums only, and only for more than 24 items.
 - HeaderCard: title, optional actions, optional body. Header-only when no children.
 - HeaderIconAction: a compact, outlined header control with a tooltip and accessible name. Use a link for navigation and a button for commands.
 - Subcard: a compact header and optional action inside a parent card. Use compact text buttons or `HeaderIconAction` in its header. Keep headers at least as tall as one with an icon action, including when there are no actions. Use CompactTable for dense rows with aligned columns and one shared outline.
@@ -43,7 +50,8 @@ Rules for every screen in `frontend/app`. Adapted from the M365 app-ui-starter p
 - Put a short description of each settings section below its header. Use no more than two sentences.
 - Keep operator-managed host values and revisions on the separate Diagnostics page, not in System Settings. Identify API startup snapshots separately from worker status.
 - System Settings uses medium icon-and-text Close and Save buttons in the footer. Close has the same behavior as the header Close settings button. Align actions to the right. The footer sits flush with the settings pane and reverses the card header gradient. Disable Save until there is a valid change. After a successful save, use the saved values as the new baseline. Keep check and restart actions with their controls.
-- Music settings appear in this order: Libraries, Soulseek, Music files, Music search, Album artwork, Artist photos, Sharing. Use the same order in the sidebar and narrow-screen picker. Service pages remain placeholders until their settings can be changed safely.
+- Music settings appear in this order: Libraries, Soulseek, Music files, Music search, Album artwork, Artist photos, Sharing. Use the same order in the sidebar and narrow-screen picker. Service pages remain placeholders until their settings can be changed safely. Music search has an enabled-by-default MusicBrainz switch. Search requires host discovery access, not exact-edition metadata access. When search is disabled, link to Music search settings.
+- When a MusicBrainz search is in backoff, show the last confirmed wait and disable that search's retry. Check provider status before enabling it again. Cached results remain available, and no search retries automatically.
 - Manage artist-photo links from the Artist photos page or an artist page, not provider settings. Refresh the artist photo after a successful link change.
 - Libraries shares one draft and footer Save for the primary and backups. Edit primary folder and Add backup open the same location dialog. Add or Update checks the folder before changing the draft. Put the Add backup icon in the backup subcard header. Show exact separation confirmation only when required. Show pending changes and scan-attention signals in the affected rows. Do not add a separate Check or restart action.
 - Music files uses the same `Subcard` headers and spacing as Libraries. Keep one section header and one footer Save.
@@ -60,6 +68,7 @@ Rules for every screen in `frontend/app`. Adapted from the M365 app-ui-starter p
 ## States and words
 
 - Empty: reason plus next step. Error: plain words, what to do. Loading: shape of the final content.
+- Show request errors with `Alert`, other live problems with `Notice`, and server-saved problems with `SavedError`. Each is one compact block: icon, short title, one line. Tones are `info`, `warning` (can try again) and `danger` (failed). `Alert` and `Notice` also add the error to Recent errors in Notifications. That list is kept for the browser session only.
 - Sentence case. Verb on buttons. No jargon, no raw error text. ASD-STE100 style.
 - Treat a long explanation or expander as a signal to simplify the choice. Keep information users need for safety, recovery, or informed action.
 

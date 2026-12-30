@@ -130,7 +130,7 @@ export function Artist({
         />
       )}
       {identity && (
-        <LocalMatches locations={locations} queries={[{ artist: identity.name, album: null }]} />
+        <LocalMatches locations={locations} query={{ artist: identity.name, album: null }} />
       )}
       {albumsReady && <ArtistAlbums key={id} id={id} />}
     </>
@@ -432,7 +432,7 @@ export function Album({
           )}
           <LocalMatches
             locations={locations}
-            queries={[{ artist: album.summary.artist, album: album.summary.title }]}
+            query={{ artist: album.summary.artist, album: album.summary.title }}
           />
           <div>
             <section>

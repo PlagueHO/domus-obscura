@@ -713,8 +713,9 @@ For the locally built image, leave `DOMUS_IMAGE` unset or set it to
 An occupied port or failed startup is an error.
 
 The default starts only the API. Fresh state selects `single_user` anonymous
-HTTP, read-only system settings, and disabled providers. A retained configuration
-is reused. No failed secure configuration falls back to anonymous mode.
+HTTP, read-only system settings, and MusicBrainz search and metadata. Other
+providers stay disabled. A retained configuration is reused. No failed secure
+configuration falls back to anonymous mode.
 
 Compose runs without Linux capabilities or privilege elevation and uses a
 read-only program filesystem. `/tmp` is a bounded temporary filesystem.

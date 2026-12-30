@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Entry } from "../src/generated/Entry";
 import type { Location } from "../src/generated/Location";
 import type { LibraryAlbum } from "../src/generated/LibraryAlbum";
@@ -7,6 +7,7 @@ import type { LibraryCoverage } from "../src/generated/LibraryCoverage";
 import type { LibraryFile } from "../src/generated/LibraryFile";
 import type { LibrarySummary } from "../src/generated/LibrarySummary";
 import { query, request } from "./api";
+import { musicSearchLink } from "./MusicSearchScope";
 import { useCommand, useResource } from "./hooks";
 import {
   Alert,
@@ -17,10 +18,10 @@ import {
   EmptyState,
   HeaderCard,
   LoadingState,
+  MusicSearchCard,
   Pager,
-  TextField,
 } from "./components/ui";
-import { FocusArt, Icon } from "./components/Media";
+import { Icon } from "./components/Media";
 import { LibraryBrowser, ScanStatus, fileSize } from "./LibraryBrowse";
 import {
   AlbumCards,
@@ -178,7 +179,7 @@ function LibraryHome({ location, summary }: { location: number; summary: Library
   const albums = libraryLink(location, { view: "albums" });
   return (
     <>
-      <Shelf title="Your collection" icon="music" tone="amber" look="wash">
+      <Shelf title="Your collection" icon="music" tone="amber">
         <DoorCard
           href={artists}
           icon="account"
@@ -232,6 +233,7 @@ function LibraryHome({ location, summary }: { location: number; summary: Library
 function SearchGroup<T extends { id: number }>({
   title,
   search,
+  onlineType,
   items,
   loading,
   pages,
@@ -240,6 +242,7 @@ function SearchGroup<T extends { id: number }>({
 }: {
   title: string;
   search: string;
+  onlineType?: "artist" | "album";
   items: T[] | undefined;
   loading: boolean;
   pages: number[];
@@ -255,7 +258,11 @@ function SearchGroup<T extends { id: number }>({
     <HeaderCard
       region
       title={title}
-      actions={<a href={`#/search?${query({ q: search })}`}>Find in Music catalog</a>}
+      actions={
+        onlineType && (
+          <a href={musicSearchLink({ scope: onlineType, term: search })}>Find in Music catalog</a>
+        )
+      }
     >
       <div
         ref={results}
@@ -301,10 +308,8 @@ function LibraryExplorer({
     (signal) => request<LibraryCoverage>(`/api/locations/${location}/library/coverage`, { signal }),
     String(location),
   );
-  useEffect(() => {
-    const next = term.trim();
-    if (next === search) return;
-    const timer = setTimeout(() => {
+  const applySearch = useCallback(
+    (next: string) => {
       const params = new URLSearchParams(route.split("?")[1]);
       if (next) params.set("q", next);
       else params.delete("q");
@@ -314,9 +319,15 @@ function LibraryExplorer({
       setArtistPages([0]);
       setAlbumPages([0]);
       setTrackPages([0]);
-    }, 250);
+    },
+    [replacePage, route],
+  );
+  useEffect(() => {
+    const next = term.trim();
+    if (next === search) return;
+    const timer = setTimeout(() => applySearch(next), 250);
     return () => clearTimeout(timer);
-  }, [term, search, route, replacePage]);
+  }, [term, search, applySearch]);
   const find = <T,>(kind: "artists" | "albums" | "tracks", after: number) =>
     [
       (signal: AbortSignal) =>
@@ -342,49 +353,38 @@ function LibraryExplorer({
     .slice(0, 4);
   return (
     <>
-      <header className="focus-header library-hero">
-        <div>
-          <h1>Your Music library</h1>
-          <p>Search for an artist, album or song in your library.</p>
-          <p className="focus-flow">
-            {counts
-              ? [
-                  plural(counts.artists, "artist"),
-                  plural(counts.albums, "album"),
-                  plural(counts.songs, "song"),
-                ].join(" · ")
-              : "Artists · Albums · Songs"}
-          </p>
-          <div className="library-search">
-            <label htmlFor="library-search" className="visually-hidden">
-              Search this library
-            </label>
-            <TextField
-              id="library-search"
-              type="search"
-              value={term}
-              maxLength={64}
-              placeholder="Search artists, albums and songs"
-              onChange={(event) => setTerm(event.target.value)}
-            />
-            <Button
-              variant="secondary"
-              icon={<Icon name="refresh" />}
-              disabled={summary.loading || coverage.loading || busy}
-              onClick={() => {
-                summary.refresh();
-                coverage.refresh();
-                artists.refresh();
-                albums.refresh();
-                tracks.refresh();
-              }}
-            >
-              Refresh
-            </Button>
-          </div>
-        </div>
-        <FocusArt covers={covers} />
-      </header>
+      <MusicSearchCard
+        title="Your Music library"
+        subtitle="Search for an artist, album or song in your library."
+        detail={
+          counts
+            ? [
+                plural(counts.artists, "artist"),
+                plural(counts.albums, "album"),
+                plural(counts.songs, "song"),
+              ].join(" · ")
+            : "Artists · Albums · Songs"
+        }
+        covers={covers}
+        searchLabel="Music library"
+        fieldLabel="Search this library"
+        placeholder="Artists, albums or songs"
+        value={term}
+        maxLength={64}
+        disabled={!debouncing && (summary.loading || coverage.loading || busy)}
+        onChange={setTerm}
+        onSearch={(next) => {
+          if (next !== search) {
+            applySearch(next);
+            return;
+          }
+          summary.refresh();
+          coverage.refresh();
+          artists.refresh();
+          albums.refresh();
+          tracks.refresh();
+        }}
+      />
       <Alert error={coverage.error} />
       {coverage.data && !coverage.loading && !coverage.error && (
         <ScanStatus coverage={coverage.data} />
@@ -394,7 +394,7 @@ function LibraryExplorer({
         <>
           <Alert error={failed} />
           <p className="warning">
-            Some search results are unavailable. Select Refresh to try again.
+            Some search results are unavailable. Select Search to try again.
           </p>
         </>
       )}
@@ -415,6 +415,7 @@ function LibraryExplorer({
           <SearchGroup
             title="Artists"
             search={search}
+            onlineType="artist"
             items={currentArtists}
             loading={debouncing || artists.loading}
             pages={artistPages}
@@ -429,6 +430,7 @@ function LibraryExplorer({
           <SearchGroup
             title="Albums"
             search={search}
+            onlineType="album"
             items={currentAlbums}
             loading={debouncing || albums.loading}
             pages={albumPages}
@@ -506,13 +508,16 @@ function LibraryFolders({
         <h1>Folders</h1>
         <Button
           variant="secondary"
+          className="round-action"
+          aria-label="Refresh"
+          title="Refresh"
           disabled={entries.loading || coverage.loading}
           onClick={() => {
             entries.refresh();
             coverage.refresh();
           }}
         >
-          Refresh
+          <Icon name="refresh" />
         </Button>
       </header>
       {coverage.loading ? (

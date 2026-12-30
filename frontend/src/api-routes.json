@@ -68,6 +68,8 @@
     { "method": "PUT", "path": "/api/settings", "domain": "system" },
     { "method": "GET", "path": "/api/system/settings-policy", "domain": "system" },
     { "method": "GET", "path": "/api/system/configuration", "domain": "system" },
+    { "method": "GET", "path": "/api/system/music-search", "domain": "system" },
+    { "method": "PUT", "path": "/api/system/music-search", "domain": "system" },
     { "method": "GET", "path": "/api/system/certificates/status", "domain": "system" },
     { "method": "GET", "path": "/api/system/artist-photos", "domain": "system" },
     { "method": "POST", "path": "/api/system/artist-photos/resume", "domain": "system" },

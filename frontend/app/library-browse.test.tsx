@@ -78,7 +78,8 @@ describe("indexed Library evidence", () => {
     expect(markup).toContain("other");
     expect(markup).toContain("album=10");
     expect(markup).toContain("album=11");
-    expect(markup).toContain('id="library-letter-A"');
+    expect(markup).not.toContain("Jump to letter");
+    expect(markup).not.toContain('id="library-letter-A"');
     expect(markup).toContain("The last scan is incomplete or had a problem");
     expect(markup).not.toContain("Drive unavailable");
     expect(markup).not.toContain("Start Download");
@@ -126,7 +127,7 @@ describe("indexed Library evidence", () => {
         resource({
           letters: [
             { letter: "#", count: 1 },
-            { letter: "M", count: 1 },
+            { letter: "M", count: 24 },
           ],
           offset: 0,
           items: [
@@ -243,7 +244,9 @@ describe("indexed Library evidence", () => {
     );
     expect(markup.indexOf("Song 2/12")).toBeLessThan(markup.indexOf("Song 10/12"));
     expect(markup).toContain("1:01");
-    expect(markup).toContain('href="#/search?q=Discovery">Find this album in Music catalog');
+    expect(markup).toContain(
+      'href="#/search?q=Discovery&amp;type=album">Find this album in Music catalog',
+    );
     const keys = vi.mocked(useResource).mock.calls.map((call) => call[1]);
     expect(keys).toContain("1:10:false:undefined:3");
     expect(keys).toContain("1:10:true:undefined:3");
@@ -309,7 +312,7 @@ describe("indexed Library evidence", () => {
     const markup = renderToStaticMarkup(
       <LocalMatches
         locations={[{ ...root, id: 2, kind: "backup", root: "generated-backup" }, root]}
-        queries={[{ artist: "Artist", album: "Album" }]}
+        query={{ artist: "Artist", album: "Album" }}
       />,
     );
     expect(markup).toContain("Saved artist and album tags only");
@@ -322,12 +325,14 @@ describe("indexed Library evidence", () => {
     expect(markup).toContain("location=1");
     expect(markup).not.toContain("location=2");
     expect(markup).toContain("Browse all indexed artist albums");
+    expect(markup).toContain("Possible tag match · original");
+    expect(markup).toContain("Possible tag match · other");
   });
 
   it("labels retained failed match reads as stale rather than confirmed absence", () => {
     vi.mocked(useResource).mockReturnValue(resource(undefined, new Error("Match read failed")));
     const markup = renderToStaticMarkup(
-      <LocalMatches locations={[root]} queries={[{ artist: "Artist", album: "Album" }]} />,
+      <LocalMatches locations={[root]} query={{ artist: "Artist", album: "Album" }} />,
     );
     expect(markup).toContain("unavailable or stale");
     expect(markup).not.toContain("No indexed album match");

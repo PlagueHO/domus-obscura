@@ -9,7 +9,7 @@ import type { SourceSearchRequest } from "../src/generated/SourceSearchRequest";
 import type { SourceFolderRequest } from "../src/generated/SourceFolderRequest";
 import { request, type SearchReport } from "./api";
 import { useCommand } from "./hooks";
-import { Alert, Badge, Button, Check, Empty } from "./components/ui";
+import { Alert, Badge, Button, Check, Empty, SavedError } from "./components/ui";
 import { audioProfileLabel } from "./audio-profiles";
 
 export function SourceReview({
@@ -124,9 +124,7 @@ export function SourceReview({
             {report.limit_reached ? " · Search limit reached" : ""}
           </p>
           {report.issues.map((issue, index) => (
-            <p className="warning" key={`${issue.peer}:${index}`}>
-              {issue.peer}: {issue.error}
-            </p>
+            <SavedError key={`${issue.peer}:${index}`} message={`${issue.peer}: ${issue.error}`} />
           ))}
           {groups.length === 0 && (
             <Empty>

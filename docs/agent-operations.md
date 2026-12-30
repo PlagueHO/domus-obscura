@@ -399,7 +399,12 @@ do not copy the digest algorithm into setup scripts.
 `domus serve` without a configuration argument initializes only private local
 application state and starts explicit `single_user` anonymous HTTP on loopback.
 It serves the real packaged browser, not the separate sample harness. Azure,
-DNS, TLS and Entra are optional. Default provider services are disabled.
+DNS, TLS and Entra are optional. MusicBrainz search and metadata are enabled by
+default. Other provider services are disabled.
+The Music Search setting in SQLite can disable MusicBrainz discovery and metadata.
+Enforce the active and saved host read-only policies on every setting change.
+A host-disabled provider cannot be enabled through this setting. Requests already
+admitted can finish. Saved setting versions are immutable.
 Personal defaults use `%LOCALAPPDATA%\DomusObscura` on Windows and
 `$XDG_DATA_HOME/domus-obscura` on Linux, with `$HOME/.local/share/domus-obscura`
 as the Linux fallback. `serve --storage-root <absolute-application-storage>`
@@ -761,6 +766,14 @@ dispatch releases admission capacity. Both permits remain held until dispatched
 work ends, even if its caller disconnects. Started provider completion bypasses
 ordinary admission so its durable response can still be saved.
 
+A 503 whose `X-RateLimit-Who` header is `global` or `search-shed` means that
+MusicBrainz shed the request because its shared servers are busy. Keep only the
+provider's `Retry-After` and keep the existing failure count. Send at most three
+times for one operation, each with a new permit inside the same admission wait.
+After the final answer, report busy without a countdown if only the one-second
+minimum wait applies. Report longer waits and pauses with the actual provider
+state. All other failures keep the escalating backoff.
+
 Provider headers save the longest `Retry-After` before body processing. Preserve
 that interval through timeout, cancellation, body/cache failure and owner exit.
 The permit also retains observed headers so completion cannot shorten the delay
@@ -776,7 +789,8 @@ a live owner or manual pause. The legacy `retry_after_seconds` field is only a
 recheck hint for a live owner, not its completion time. Provider errors expose
 `provider_state` for active, timed-backoff, paused and full-capacity conditions.
 The browser shares one bounded status observer while metadata is pending. It
-does not retry the metadata request when timing expires. Use the original
+also checks status during a search backoff and reports a failed status check.
+It does not retry the metadata request when timing expires. Use the original
 metadata action for explicit retry; never substitute a worker/acquisition retry
 or approval. A disconnected browser cancels pending submission, but started
 response persistence must drain. Do not admit replacement work until its slot

@@ -454,6 +454,9 @@ impl CatalogQuery {
     }
 }
 
+/// MusicBrainz refused the request because its shared servers are overloaded.
+pub const BUSY: &str = "MusicBrainz is busy. Wait a moment, then search again.";
+
 #[derive(Clone)]
 pub struct MusicBrainzClient {
     client: reqwest::Client,
@@ -492,7 +495,17 @@ impl MusicBrainzClient {
             .header("accept", "application/json")
             .send()
             .await
-            .map_err(|_| bad("MusicBrainz HTTPS request failed"))?;
+            .map_err(|error| {
+                bad(if error.is_connect() && error.is_timeout() {
+                    "MusicBrainz HTTPS connection timed out"
+                } else if error.is_timeout() {
+                    "MusicBrainz HTTPS request timed out"
+                } else if error.is_connect() {
+                    "MusicBrainz HTTPS connection failed"
+                } else {
+                    "MusicBrainz HTTPS request failed"
+                })
+            })?;
         let retry = response_retry_after(response.headers());
         let observed = match &retry {
             Ok(seconds) => *seconds,
@@ -504,6 +517,18 @@ impl MusicBrainzClient {
         };
         permit.record_retry_after(observed).await?;
         let retry_after_seconds = retry?;
+        // Shared load shedding, not a limit on this client.
+        if response.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE
+            && response
+                .headers()
+                .get("x-ratelimit-who")
+                .is_some_and(|who| who == "global" || who == "search-shed")
+        {
+            return Err(Error::Catalog {
+                reason: BUSY,
+                retry_after_seconds: retry_after_seconds.max(1),
+            });
+        }
         let failure = |reason| Error::Catalog {
             reason,
             retry_after_seconds: retry_after_seconds.max(5),

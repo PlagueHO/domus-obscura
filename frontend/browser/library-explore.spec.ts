@@ -15,6 +15,61 @@ test("Library retries a failed setup read instead of claiming no primary exists"
   expect(reads).toBe(2);
 });
 
+test("Download searches from its own field and from a library artist", async ({ page }) => {
+  await page.route("**/api/discovery/**", (route) => route.abort());
+  await page.route("**/library/summary", (route) =>
+    route.fulfill({
+      json: {
+        artists: 1,
+        albums: 0,
+        songs: 3,
+        recent_artists: [{ id: 1, name: "Saved artist", file_count: 3 }],
+        recent_albums: [],
+      },
+    }),
+  );
+  await page.goto("/");
+  await expect(
+    page.getByText("Search online services for an artist, album or edition.", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("region", { name: "Recent searches" })).toHaveCount(0);
+  const find = page.getByRole("search", { name: "Find music" });
+  await find.getByRole("searchbox").fill("  Typed name ");
+  await find.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(page).toHaveURL(/#\/search\?q=Typed%20name$/);
+  await expect(page.getByRole("searchbox", { name: "Search music", exact: true })).toHaveValue(
+    "Typed name",
+  );
+  await page.goBack();
+  const recent = page.getByRole("region", { name: "Recent searches" });
+  await expect(recent.getByRole("link", { name: "Typed name" })).toBeVisible();
+  await page.getByRole("link", { name: "Saved artist 3 songs" }).click();
+  await expect(page).toHaveURL(/#\/search\?q=Saved%20artist$/);
+});
+
+test("Explore runs and retries a local search with the shared Search control", async ({ page }) => {
+  let artistReads = 0;
+  await page.route("**/library/search/artists?**", (route) =>
+    ++artistReads === 1
+      ? route.fulfill({ status: 503 })
+      : route.fulfill({ json: [{ id: 1, name: "Saved artist", file_count: 1 }] }),
+  );
+  await page.route("**/library/search/albums?**", (route) => route.fulfill({ json: [] }));
+  await page.route("**/library/search/tracks?**", (route) => route.fulfill({ json: [] }));
+  await page.goto("/#/library");
+  const form = page.getByRole("search", { name: "Music library" });
+  const field = form.getByRole("searchbox", { name: "Search this library" });
+  await field.fill("  Saved artist ");
+  await field.press("Enter");
+  await expect(page).toHaveURL(/q=Saved\+artist$/);
+  await expect(
+    page.getByText("Some search results are unavailable. Select Search to try again."),
+  ).toBeVisible();
+  await form.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(page.getByRole("link", { name: "Saved artist 1 song" })).toBeVisible();
+  expect(artistReads).toBe(2);
+});
+
 test("Explore saves the query and keeps paging focus while new results load", async ({ page }) => {
   const firstArtists = Array.from({ length: 20 }, (_, i) => ({
     id: i + 1,

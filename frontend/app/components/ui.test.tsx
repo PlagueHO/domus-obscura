@@ -144,7 +144,7 @@ describe("production components", () => {
     const markup = renderToStaticMarkup(
       <Alert error={new ApiError(503, "MusicBrainz is rate limited.", seconds)} />,
     );
-    expect(markup).toContain(`at least ${seconds} ${seconds === 1 ? "second" : "seconds"}`);
+    expect(markup).toContain(`Wait at least ${seconds} ${seconds === 1 ? "second" : "seconds"}`);
     expect(markup).toContain("It will not retry automatically");
     expect(markup).not.toContain("Check the service or setup");
   });
@@ -154,13 +154,14 @@ describe("production components", () => {
     );
     expect(markup).toContain("Review the service before resuming");
     expect(markup).not.toContain("4294967295");
-    expect(markup).not.toContain("After that wait");
+    expect(markup).not.toContain("Wait at least");
   });
   it("does not invent timing for service errors without Retry-After", () => {
     const markup = renderToStaticMarkup(
       <Alert error={new ApiError(503, "Service unavailable.")} />,
     );
-    expect(markup).toContain("Try the action later");
+    expect(markup).toContain("The service is busy or unavailable");
+    expect(markup).toContain("Try again later");
     expect(markup).not.toContain("Check the service or setup");
     expect(markup).not.toContain("at least");
   });

@@ -8,6 +8,8 @@ import { Alert, Empty, LoadingState, Pager } from "./components/ui";
 import { AlbumCards, ArtistCard, Shelf } from "./LibraryCards";
 
 const PAGE = 50;
+/** Lists up to this size show as one block without the letter selector. */
+const UNINDEXED = 24;
 const LETTERS = ["#", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
 
 function letterName(letter: string): string {
@@ -83,6 +85,9 @@ export function LibraryIndex({
     setTarget(letter);
   };
   const rail = counts.some((item) => item.letter === "Other") ? [...LETTERS, "Other"] : LETTERS;
+  // A short list needs no letter groups. The selector stays while a jump loads.
+  const indexed = data ? total > UNINDEXED : Boolean(letter || requestedOffset);
+  const sections = indexed ? groups : data?.items.length ? [{ letter: "", items: data.items }] : [];
 
   return (
     <Shelf
@@ -100,20 +105,22 @@ export function LibraryIndex({
               No indexed {kind} in the {letterName(selection.letter)} group.
             </p>
           )}
-          {groups.map((group) => (
+          {sections.map((group) => (
             <section
               key={group.letter}
               className={`shelf shelf-wrap ${artists ? "shelf-spotlight" : "shelf-ledge"}`}
-              aria-labelledby={`library-letter-${group.letter}`}
+              aria-labelledby={group.letter ? `library-letter-${group.letter}` : undefined}
             >
-              <h3
-                id={`library-letter-${group.letter}`}
-                className="letter-heading"
-                tabIndex={-1}
-                aria-label={letterName(group.letter)}
-              >
-                <span className="shelf-icon">{group.letter}</span>
-              </h3>
+              {group.letter && (
+                <h3
+                  id={`library-letter-${group.letter}`}
+                  className="letter-heading"
+                  tabIndex={-1}
+                  aria-label={letterName(group.letter)}
+                >
+                  <span className="shelf-icon">{group.letter}</span>
+                </h3>
+              )}
               <div className="media-grid">
                 {artists ? (
                   group.items.map(
@@ -146,21 +153,23 @@ export function LibraryIndex({
             />
           )}
         </div>
-        <nav className="letter-rail" aria-label="Jump to letter">
-          {rail.map((letter) => (
-            <button
-              type="button"
-              key={letter}
-              disabled={!counts.some((item) => item.letter === letter)}
-              aria-current={groups.some((group) => group.letter === letter) ? "true" : undefined}
-              aria-label={letterName(letter)}
-              title={letterName(letter)}
-              onClick={() => jump(letter)}
-            >
-              {letter === "Other" ? "…" : letter}
-            </button>
-          ))}
-        </nav>
+        {indexed && (
+          <nav className="letter-rail" aria-label="Jump to letter">
+            {rail.map((letter) => (
+              <button
+                type="button"
+                key={letter}
+                disabled={!counts.some((item) => item.letter === letter)}
+                aria-current={groups.some((group) => group.letter === letter) ? "true" : undefined}
+                aria-label={letterName(letter)}
+                title={letterName(letter)}
+                onClick={() => jump(letter)}
+              >
+                {letter === "Other" ? "…" : letter}
+              </button>
+            ))}
+          </nav>
+        )}
       </div>
     </Shelf>
   );

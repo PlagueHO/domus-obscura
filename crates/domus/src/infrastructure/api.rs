@@ -114,6 +114,38 @@ pub struct SystemSettingsPolicy {
     pub read_only: bool,
 }
 
+#[derive(Serialize, ts_rs::TS)]
+pub struct MusicSearchState {
+    pub version: i64,
+    pub enabled: bool,
+    pub host_enabled: bool,
+    pub discovery_enabled: bool,
+}
+
+impl MusicSearchState {
+    pub fn new(
+        version: i64,
+        enabled: bool,
+        services: &crate::application::services::ServiceConfiguration,
+    ) -> Self {
+        let discovery_enabled = services.discovery.iter().any(|id| id == "musicbrainz");
+        Self {
+            version,
+            enabled,
+            host_enabled: discovery_enabled
+                || services.metadata.iter().any(|id| id == "musicbrainz"),
+            discovery_enabled,
+        }
+    }
+}
+
+#[derive(Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+pub struct SaveMusicSearch {
+    pub expected_version: i64,
+    pub enabled: bool,
+}
+
 impl ApiError {
     fn new(status: StatusCode, message: impl Into<String>) -> Self {
         Self(status, message.into(), None, None)
@@ -185,6 +217,14 @@ impl From<Error> for ApiError {
                     retry_after_seconds,
                     None,
                 )
+            }
+            Error::Catalog {
+                reason,
+                retry_after_seconds,
+            } if reason == super::catalog::BUSY && retry_after_seconds <= 1 => {
+                eprintln!("{reason}");
+                // No wait or provider state: the browser says busy and offers retry.
+                Self::new(StatusCode::SERVICE_UNAVAILABLE, reason)
             }
             Error::Catalog {
                 reason,
@@ -549,6 +589,11 @@ impl Api {
                 "/api/library/scan-policy",
                 get(library_scan_policy)
                     .merge(put(save_library_scan_policy).layer(DefaultBodyLimit::max(4096))),
+            )
+            .route(
+                "/api/system/music-search",
+                get(music_search_settings)
+                    .merge(put(save_music_search_settings).layer(DefaultBodyLimit::max(4096))),
             )
             .route(
                 "/api/locations/{id}/library/comparison",
@@ -2223,6 +2268,42 @@ async fn settings_policy(State(api): State<Api>) -> Json<SystemSettingsPolicy> {
     Json(SystemSettingsPolicy {
         read_only: api.0.system_settings_read_only,
     })
+}
+
+async fn music_search_settings(State(api): State<Api>) -> ApiResult<Json<MusicSearchState>> {
+    let settings = api.database(|store| store.music_search_settings()).await?;
+    Ok(Json(MusicSearchState::new(
+        settings.version,
+        settings.enabled,
+        &api.0.service_configuration,
+    )))
+}
+
+async fn save_music_search_settings(
+    State(api): State<Api>,
+    Json(request): Json<SaveMusicSearch>,
+) -> ApiResult<Json<MusicSearchState>> {
+    api.require_configuration_write().await?;
+    let response = MusicSearchState::new(
+        request.expected_version,
+        request.enabled,
+        &api.0.service_configuration,
+    );
+    if request.enabled && !response.host_enabled {
+        return Err(
+            Error::Conflict("MusicBrainz is disabled in the host configuration.".into()).into(),
+        );
+    }
+    let settings = api
+        .database(move |store| {
+            store.save_music_search_settings(request.expected_version, request.enabled)
+        })
+        .await?;
+    Ok(Json(MusicSearchState::new(
+        settings.version,
+        settings.enabled,
+        &api.0.service_configuration,
+    )))
 }
 
 async fn backend_configuration(

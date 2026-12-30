@@ -15,6 +15,7 @@ import {
   EmptyState,
   LoadingState,
   Pager,
+  SavedError,
 } from "./components/ui";
 
 export function recoveryJobFilter(route: string): number | undefined {
@@ -172,7 +173,7 @@ export function Recovery({ job }: { job?: number }) {
                 </p>
                 <Badge>{row.state}</Badge>{" "}
                 {!row.eligible && <Badge>Ineligible for new deletion</Badge>}
-                {row.last_error && <p className="warning">{row.last_error}</p>}
+                <SavedError message={row.last_error} />
               </div>
               <Button
                 variant="secondary"
@@ -345,7 +346,7 @@ export function RecoveryReview({
       {!preview.entry.eligible && (
         <p className="warning">This entry is ineligible for a new deletion.</p>
       )}
-      {preview.entry.last_error && <p className="warning">{preview.entry.last_error}</p>}
+      <SavedError message={preview.entry.last_error} />
       {preview.verified && (
         <>
           <h3>Verified files in this version</h3>
@@ -407,7 +408,7 @@ export function RecoveryReview({
           <p>
             {savedOperation.removed_files} of {savedOperation.total_files} files removed.
           </p>
-          {savedOperation.last_error && <p className="warning">{savedOperation.last_error}</p>}
+          <SavedError message={savedOperation.last_error} />
           {canRetry && (
             <Button variant="secondary" disabled={busy} onClick={onContinue}>
               {entry.category === "scratch"

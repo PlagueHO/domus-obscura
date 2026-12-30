@@ -44,6 +44,7 @@ pub use artwork_questions::ArtworkDecision;
 pub use caa::CaaArtworkEvidence;
 pub use catalog::{
     CatalogCache, CatalogCompletion, CatalogPermit, CatalogProviderState, CatalogStatus,
+    MusicSearchSettings,
 };
 pub use inbox::{QuestionDetails, QuestionRecovery};
 pub use job_controls::{JobControl, JobControlAction};
@@ -114,6 +115,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/039_soulseek_account_settings.sql"),
     include_str!("../../migrations/040_library_activation_confirmation.sql"),
     include_str!("../../migrations/041_library_track_search.sql"),
+    include_str!("../../migrations/042_music_search_settings.sql"),
 ];
 
 pub struct Store {

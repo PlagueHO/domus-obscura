@@ -312,8 +312,8 @@ fn run(args: &[String]) -> Result<()> {
                 Answer, ApiMessage, ApproveArtwork, ArtistSearch, BrowseQuery, CaaCoverOption,
                 CaaCoverSearch, CatalogBatchPlanRequest, CatalogPageQuery, CatalogPlanRequest,
                 CatalogPlanSelection, CatalogResumeRequest, CreateJob, CreatedJob, EventCursor,
-                PageQuery, PrepareCaaArtwork, RegisterLocation, ResumeArtwork, SaveSettings,
-                ScanLocation, SystemSettingsPolicy,
+                MusicSearchState, PageQuery, PrepareCaaArtwork, RegisterLocation, ResumeArtwork,
+                SaveMusicSearch, SaveSettings, ScanLocation, SystemSettingsPolicy,
             };
             use domus::infrastructure::caa::{CaaImage, CaaListing};
             use domus::infrastructure::catalog::CatalogResult;
@@ -731,6 +731,8 @@ fn run(args: &[String]) -> Result<()> {
                     "SettingsVersion.ts",
                     SettingsVersion::export_to_string(&config),
                 ),
+                ("MusicSearchState.ts", MusicSearchState::export_to_string(&config)),
+                ("SaveMusicSearch.ts", SaveMusicSearch::export_to_string(&config)),
                 (
                     "PlanDestination.ts",
                     PlanDestination::export_to_string(&config),

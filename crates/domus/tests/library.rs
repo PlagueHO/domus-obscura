@@ -653,7 +653,8 @@ fn library_track_search_upgrade_backfills_saved_titles() -> TestResult {
 
     let old = rusqlite::Connection::open(&database)?;
     old.execute_batch(
-        "DROP INDEX library_artist_search;
+        "DROP TABLE music_search_settings;
+         DROP INDEX library_artist_search;
          DROP INDEX library_album_search;
          DROP INDEX library_track_search;
          ALTER TABLE library_metadata DROP COLUMN title_key;

@@ -30,7 +30,7 @@ pub fn inspect(path: &Path) -> Result<Value> {
     }))
 }
 
-/// Create a fresh provider-disabled HTTP setup. Existing targets are refused.
+/// Create a fresh HTTP setup. Existing targets are refused.
 pub fn setup(root: &Path) -> Result<PathBuf> {
     super::bootstrap::initialize_developer_at(root)
 }
