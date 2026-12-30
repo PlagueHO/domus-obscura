@@ -91,6 +91,20 @@ describe("scoped provider search", () => {
     );
   });
 
+  it("offers a settings retry without showing results after a failed check", () => {
+    vi.mocked(useResource).mockReturnValueOnce({
+      data: { version: 1, enabled: true, host_enabled: true, discovery_enabled: true },
+      error: new Error("Could not check music search settings"),
+      loading: false,
+      refresh: vi.fn(),
+    });
+
+    const markup = renderToStaticMarkup(<Search term="Generated artist" />);
+    expect(markup).toContain("Could not check music search settings");
+    expect(markup).toContain("Retry music search settings");
+    expect(markup).not.toContain('aria-label="Artists"');
+  });
+
   it("uses the provider cursor rather than assuming a full artist page", () => {
     const artist = {
       id: "artist",

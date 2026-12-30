@@ -23,7 +23,9 @@ export function musicQueryFromRoute(route: string): MusicQuery | null {
   const params = new URLSearchParams(search);
   const term = params.get("q");
   if (!term) return null;
-  if (path === "/library" && !params.has("view")) return { scope: "library", term };
+  const view = params.get("view");
+  if (path === "/library" && (view === null || view === "explore"))
+    return { scope: "library", term };
   if (path === "/search")
     return { scope: params.get("type") === "album" ? "album" : "artist", term };
   return null;

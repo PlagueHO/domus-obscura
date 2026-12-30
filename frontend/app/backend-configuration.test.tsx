@@ -53,7 +53,7 @@ const state: BackendConfigurationState = {
 function render(data: BackendConfigurationState | undefined, error?: Error, loading = false) {
   vi.mocked(useResource).mockImplementation((_load, key) => ({
     data:
-      key === "music-search-settings"
+      key === "music-search-settings:0"
         ? { version: 1, enabled: true, host_enabled: true, discovery_enabled: true }
         : data,
     error,

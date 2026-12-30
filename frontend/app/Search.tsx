@@ -280,7 +280,12 @@ type OnlineScope = Exclude<SearchScope, "library">;
 
 export function Search({ term, scope = "artist" }: { term: string; scope?: OnlineScope }) {
   if (!term.trim()) return <EmptyState title="Enter an artist or album in the search field" />;
-  return <SearchAvailability key={`${scope}:${term}`} term={term} scope={scope} />;
+  return (
+    <>
+      <SearchHero term={term} />
+      <SearchAvailability key={`${scope}:${term}`} term={term} scope={scope} />
+    </>
+  );
 }
 
 function SearchAvailability({ term, scope }: { term: string; scope: OnlineScope }) {
@@ -293,26 +298,27 @@ function SearchAvailability({ term, scope }: { term: string; scope: OnlineScope 
     return () => window.removeEventListener("domus-music-search-changed", settings.refresh);
   }, [settings.refresh]);
   if (settings.loading) return <LoadingState label="Checking music search settings…" />;
-  if (settings.error) return <Alert error={settings.error} />;
-  if (!settings.data?.enabled || !settings.data.discovery_enabled) {
+  if (settings.error) {
     return (
       <>
-        <SearchHero term={term} />
-        <EmptyState
-          title="Music search is disabled"
-          action={<a href="#/settings?section=music_search">Open Music Search settings</a>}
-        >
-          {settings.data?.discovery_enabled
-            ? "Enable MusicBrainz to search for artists and albums."
-            : "MusicBrainz discovery is disabled in the host configuration."}
-        </EmptyState>
+        <Alert error={settings.error} />
+        <Button variant="secondary" onClick={settings.refresh}>
+          Retry music search settings
+        </Button>
       </>
     );
   }
-  return (
-    <>
-      <SearchHero term={term} />
-      {scope === "album" ? <SearchAlbums term={term} /> : <SearchArtists term={term} />}
-    </>
-  );
+  if (!settings.data?.enabled || !settings.data.discovery_enabled) {
+    return (
+      <EmptyState
+        title="Music search is disabled"
+        action={<a href="#/settings?section=music_search">Open Music Search settings</a>}
+      >
+        {settings.data?.discovery_enabled
+          ? "Enable MusicBrainz to search for artists and albums."
+          : "MusicBrainz discovery is disabled in the host configuration."}
+      </EmptyState>
+    );
+  }
+  return scope === "album" ? <SearchAlbums term={term} /> : <SearchArtists term={term} />;
 }
