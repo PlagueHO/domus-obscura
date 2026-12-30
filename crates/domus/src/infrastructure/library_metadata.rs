@@ -186,8 +186,11 @@ fn mp3(file: &mut (impl Read + Seek), observation: &mut LibraryMetadata) -> Resu
                         .map_err(|_| invalid("invalid ID3 frame"))?,
                 ) as usize
             };
-            if width == 4 && bytes[offset + 8..offset + 10] != [0, 0] {
-                return Err(invalid("unsupported ID3 frame flags"));
+            if width == 4 {
+                let status_mask = if header[3] == 3 { 0xe0 } else { 0x70 };
+                if bytes[offset + 8] & !status_mask != 0 || bytes[offset + 9] != 0 {
+                    return Err(invalid("unsupported ID3 frame flags"));
+                }
             }
             offset = offset
                 .checked_add(prefix + length)
