@@ -28,7 +28,7 @@ export function LibraryTest() {
           <Library locations={[snapshot.location]} route={route} />
           <LocalMatches
             locations={[snapshot.location]}
-            queries={[{ artist: "Sample Artist", album: "Sample Album" }]}
+            query={{ artist: "Sample Artist", album: "Sample Album" }}
           />
         </>
       )}

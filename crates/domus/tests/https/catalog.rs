@@ -152,6 +152,77 @@ async fn shared_cache_musicbrainz_reuses_exact_release_and_freezes_plans_without
     Ok(())
 }
 
+#[tokio::test]
+async fn catalog_busy_answers_retry_without_escalating_backoff() -> TestResult {
+    let identity_material = certificates(AUTHORITY)?;
+    let provider = Provider::new()?;
+    let identity_server = FixtureServer::start(provider.router(), &identity_material, AUTHORITY)?;
+    let broker = EntraBroker::discover(
+        TENANT,
+        OBJECT,
+        CLIENT,
+        ClientSecret::new("generated-fixture-secret".into()),
+        RedirectUrl::new(format!("{ORIGIN}/auth/callback"))?,
+        trusted_http(&identity_material, &identity_server)?,
+    )
+    .await?;
+    let fixture = CatalogFixture::default();
+    let material = certificates(MUSIC_HOST)?;
+    let server = FixtureServer::start(fixture.router(), &material, MUSIC_HOST)?;
+    let directory = private::tempdir()?;
+    let database = directory.path().join("state.db");
+    let api = Api::new_with_catalog(
+        ORIGIN,
+        Store::open(&database)?,
+        broker,
+        client(&material, &server)?,
+    )?;
+    let router = api.router();
+    let cookie = browser_login(&router, &provider, None).await?;
+
+    fixture.mode.store(19, Ordering::SeqCst);
+    let path = "/api/discovery/artists?query=Fixture";
+    let response = api_request(&router, "GET", path, Some(&cookie), None, None).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(fixture.count()?, 2);
+
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    fixture.mode.store(20, Ordering::SeqCst);
+    let path = "/api/discovery/artists?query=Busy";
+    let response = api_request(&router, "GET", path, Some(&cookie), None, None).await?;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(!response.headers().contains_key(header::RETRY_AFTER));
+    let error = json_body(response).await?;
+    assert!(error.to_string().contains("MusicBrainz is busy"));
+    assert!(error.get("provider_state").is_none_or(Value::is_null));
+    assert_eq!(fixture.count()?, 5);
+    let status = Store::open_existing(&database)?.catalog_status()?;
+    assert_eq!(status.failures, 0);
+    assert!(status.retry_after_seconds <= 1);
+
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    fixture.mode.store(21, Ordering::SeqCst);
+    let response = api_request(
+        &router,
+        "GET",
+        "/api/discovery/artists?query=LongWait",
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await?;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        response.headers().get(header::RETRY_AFTER),
+        Some(&header::HeaderValue::from_static("120"))
+    );
+    assert_eq!(json_body(response).await?["provider_state"], "backoff");
+    assert_eq!(fixture.count()?, 6);
+    server.stop().await?;
+    identity_server.stop().await?;
+    Ok(())
+}
+
 #[path = "artwork.rs"]
 mod artwork_tests;
 #[path = "catalog_batches.rs"]
@@ -226,6 +297,7 @@ async fn catalog_response(
     }
     tokio::time::sleep(Duration::from_millis(10)).await;
     match fixture.mode.load(Ordering::SeqCst) {
+        18 => tokio::time::sleep(Duration::from_secs(17)).await,
         1 => return Redirect::temporary("https://musicbrainz.org/destination").into_response(),
         2 => {
             return (
@@ -291,6 +363,22 @@ async fn catalog_response(
                     header::RETRY_AFTER,
                     httpdate::fmt_http_date(SystemTime::now() + Duration::from_secs(120)),
                 )],
+                "private upstream diagnostic",
+            )
+                .into_response();
+        }
+        19..=21 => {
+            // 19 is busy once, then healthy. 20 stays busy.
+            let mode = fixture.mode.load(Ordering::SeqCst);
+            if mode == 19 {
+                fixture.mode.store(0, Ordering::SeqCst);
+            }
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                [
+                    ("retry-after", if mode == 21 { "120" } else { "1" }),
+                    ("x-ratelimit-who", "search-shed"),
+                ],
                 "private upstream diagnostic",
             )
                 .into_response();
@@ -523,7 +611,13 @@ async fn catalog_transport_enforces_tls_bounds_single_use_and_real_cadence() -> 
             .tls_danger_accept_invalid_hostnames(true),
     )?;
     let mut permit = store.claim_catalog_request()?;
-    assert!(untrusted.execute(&query, &mut permit).await.is_err());
+    assert!(matches!(
+        untrusted.execute(&query, &mut permit).await,
+        Err(Error::Catalog {
+            reason: "MusicBrainz HTTPS connection failed",
+            ..
+        })
+    ));
     store.complete_catalog_request(permit, 5, None)?;
 
     let wrong_material = certificates("wrong.fixture.invalid")?;
@@ -540,6 +634,18 @@ async fn catalog_transport_enforces_tls_bounds_single_use_and_real_cadence() -> 
     allow_next(&database)?;
     let mut permit = store.claim_catalog_request()?;
     assert!(wrong_host.execute(&query, &mut permit).await.is_err());
+    store.complete_catalog_request(permit, 5, None)?;
+
+    allow_next(&database)?;
+    fixture.mode.store(18, Ordering::SeqCst);
+    let mut permit = store.claim_catalog_request()?;
+    assert!(matches!(
+        client.execute(&query, &mut permit).await,
+        Err(Error::Catalog {
+            reason: "MusicBrainz HTTPS request timed out",
+            ..
+        })
+    ));
     store.complete_catalog_request(permit, 5, None)?;
     wrong_server.stop().await?;
     server.stop().await?;
@@ -851,6 +957,7 @@ async fn catalog_authenticated_discovery_freezes_evidence_and_preserves_backoff(
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(response.headers()[header::RETRY_AFTER], "120");
     let error = json_body(response).await?.to_string();
+    assert!(error.contains("MusicBrainz returned HTTP 503"));
     assert!(!error.contains("private upstream"));
     assert_eq!(catalog_fixture.count()?, 4);
     let response = api_request(

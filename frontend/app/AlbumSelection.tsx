@@ -73,11 +73,14 @@ export function SelectAlbum({ release }: { release: CatalogReleaseSummary }) {
   const selection = useAlbumSelection();
   if (!selection) return null;
   const selected = selection.items.some((item) => item.release.id === release.id);
+  const label = `${selected ? "Remove" : "Select"} ${release.title}`;
   return (
     <Button
-      variant="secondary"
+      variant={selected ? "default" : "secondary"}
+      className="icon-button album-select"
       aria-pressed={selected}
-      aria-label={`${selected ? "Remove" : "Select"} ${release.title}`}
+      aria-label={label}
+      title={label}
       disabled={
         selection.busy ||
         selection.locked ||
@@ -85,7 +88,7 @@ export function SelectAlbum({ release }: { release: CatalogReleaseSummary }) {
       }
       onClick={() => selection.toggle(release)}
     >
-      {selected ? "Selected" : "Select album"}
+      <Icon name={selected ? "check" : "plus"} />
     </Button>
   );
 }

@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ArtistPhotoState } from "../src/generated/ArtistPhotoState";
 import type { ImageRights } from "../src/generated/ImageRights";
 import { request, query } from "./api";
 import { useMetadataResource } from "./hooks";
 import { Alert, Button, Cover } from "./components/ui";
+import { Icon } from "./components/Media";
 
 export function PhotoCredit({ rights }: { rights: ImageRights }) {
   return (
@@ -32,10 +33,12 @@ export function ArtistPhoto({
   id,
   title,
   revision = 0,
+  fallback,
 }: {
   id: string;
   title: string;
   revision?: number;
+  fallback?: ReactNode;
 }) {
   const element = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
@@ -73,6 +76,7 @@ export function ArtistPhoto({
         loading={visible && photo.loading}
         error={photo.error}
         onRetry={photo.refresh}
+        fallback={fallback}
       />
     </div>
   );
@@ -85,12 +89,14 @@ export function ArtistPhotoView({
   loading = false,
   error,
   onRetry,
+  fallback,
 }: {
   title: string;
   state?: ArtistPhotoState | undefined;
   loading?: boolean;
   error?: unknown;
   onRetry: () => void;
+  fallback?: ReactNode;
 }) {
   const [failedUrl, setFailedUrl] = useState<string>();
   const current = !loading && !error ? state : undefined;
@@ -117,24 +123,30 @@ export function ArtistPhotoView({
             onError={() => setFailedUrl(ready.image_url)}
           />
         ) : (
-          <Cover title={title} />
+          (fallback ?? <Cover title={title} />)
         )}
       </div>
       {loading && <p role="status">Loading artist photo…</p>}
-      {missing && <p className="muted">{missing}</p>}
+      {/* A card with its own fallback already shows that there is no photo. */}
+      {missing && !(fallback && current?.status !== "missing") && (
+        <p className="muted">{missing}</p>
+      )}
       <Alert error={error} />
       {failed && (
         <p role="alert">The photo could not be loaded. Reload its current source details.</p>
       )}
       {(Boolean(error) || failed) && (
         <Button
-          variant="ghost"
+          variant="secondary"
+          className="round-action"
+          aria-label="Reload photo"
+          title="Reload photo"
           onClick={() => {
             setFailedUrl(undefined);
             onRetry();
           }}
         >
-          Reload photo
+          <Icon name="refresh" />
         </Button>
       )}
       {ready && !failed && (

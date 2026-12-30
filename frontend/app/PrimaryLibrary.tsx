@@ -5,7 +5,7 @@ import type { PrimaryLibraryPreview } from "../src/generated/PrimaryLibraryPrevi
 import type { SelectPrimaryLibrary } from "../src/generated/SelectPrimaryLibrary";
 import { request } from "./api";
 import { useCommand, useResource } from "./hooks";
-import { Alert, Button, Check, SettingsRow, SettingsSaveButton } from "./components/ui";
+import { Alert, Button, Check, SavedError, SettingsRow, SettingsSaveButton } from "./components/ui";
 import { Icon } from "./components/Media";
 import { FolderPicker } from "./FolderPicker";
 
@@ -158,7 +158,7 @@ export function LibraryFolderChange({
                   : `${title} change saved, not yet active`}
           </strong>
           <p className="library-folder-path">{change.path}</p>
-          {change.last_error && <p className="warning">{change.last_error}</p>}
+          <SavedError message={change.last_error} />
           {change.state === "active" && (
             <p className="muted">Run a library scan to update the index.</p>
           )}

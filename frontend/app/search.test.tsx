@@ -2,10 +2,22 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Search, nextArtistOffset } from "./Search";
 import { EditionChoices, editionLabel } from "./Catalog";
+import { useResource } from "./hooks";
+import { parseMusicQuery } from "./MusicSearchScope";
+
+vi.mock("./hooks", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./hooks")>()),
+  useResource: vi.fn(() => ({
+    data: { version: 1, enabled: true, host_enabled: true, discovery_enabled: true },
+    error: undefined,
+    loading: false,
+    refresh: vi.fn(),
+  })),
+}));
 
 afterEach(() => vi.useRealTimers());
 
-describe("grouped provider search", () => {
+describe("scoped provider search", () => {
   it("keeps the exact current edition in a paged dropdown without inventing approval or ranking", () => {
     const current = {
       id: "current-id",
@@ -34,13 +46,49 @@ describe("grouped provider search", () => {
     expect(samePage.match(/value="current-id"/g)).toHaveLength(1);
   });
 
-  it("keeps both groups visible and does not turn an empty query into a provider call", () => {
+  it("shows only the requested group and prompts for an empty query", () => {
     const markup = renderToStaticMarkup(<Search term="Generated artist" />);
-    expect(markup).toContain('id="artist-results-heading"');
-    expect(markup).toContain("Albums and exact editions");
-    expect(markup).toContain("Album search follows the first artist request");
-    expect(markup).not.toContain("Start Download");
+    expect(markup).toContain('aria-label="Artists"');
+    expect(markup).not.toContain("Albums and exact editions");
+    const albums = renderToStaticMarkup(<Search term="Generated album" scope="album" />);
+    expect(albums).toContain('aria-label="Albums and exact editions"');
+    expect(albums).not.toContain('aria-label="Artists"');
     expect(renderToStaticMarkup(<Search term="  " />)).toContain("Enter an artist or album");
+  });
+
+  it("uses only recognized prefixes and leaves an empty command empty", () => {
+    expect(parseMusicQuery("  aRtIsT: Artist: Name  ", "library")).toEqual({
+      scope: "artist",
+      term: "Artist: Name",
+    });
+    expect(parseMusicQuery("Live: 1986", "album")).toEqual({ scope: "album", term: "Live: 1986" });
+    expect(parseMusicQuery("Library:  ", "artist")).toEqual({ scope: "library", term: "" });
+  });
+
+  it("offers Music Search settings when MusicBrainz is disabled", () => {
+    vi.mocked(useResource).mockReturnValueOnce({
+      data: { version: 2, enabled: false, host_enabled: true, discovery_enabled: true },
+      error: undefined,
+      loading: false,
+      refresh: vi.fn(),
+    });
+
+    const markup = renderToStaticMarkup(<Search term="Generated artist" />);
+    expect(markup).toContain("Music search is disabled");
+    expect(markup).toContain('href="#/settings?section=music_search"');
+    expect(markup).not.toContain('aria-label="Artists"');
+  });
+
+  it("does not start search on a metadata-only host", () => {
+    vi.mocked(useResource).mockReturnValueOnce({
+      data: { version: 1, enabled: true, host_enabled: true, discovery_enabled: false },
+      error: undefined,
+      loading: false,
+      refresh: vi.fn(),
+    });
+    expect(renderToStaticMarkup(<Search term="Generated artist" />)).toContain(
+      "MusicBrainz discovery is disabled in the host configuration.",
+    );
   });
 
   it("uses the provider cursor rather than assuming a full artist page", () => {

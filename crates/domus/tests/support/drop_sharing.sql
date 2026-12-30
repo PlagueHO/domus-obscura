@@ -1,4 +1,5 @@
 -- Remove newer layers before rebuilding a legacy upgrade fixture.
+DROP TABLE music_search_settings;
 DROP TABLE library_change_scans;
 DROP VIEW backup_activation_gate;
 DROP TRIGGER backup_gate_job_insert;

@@ -16,7 +16,7 @@ import { OutputPreview } from "../src/OutputPreview";
 import { request, type LocalStatus } from "./api";
 import { useCommand, useResource } from "./hooks";
 import { activeStates, canStart } from "./state";
-import { Alert, Button, Card, Empty, Pager } from "./components/ui";
+import { Alert, Button, Card, Empty, Notice, Pager, SavedError } from "./components/ui";
 import { SourceReview } from "./SourceReview";
 import { WorkerRequests } from "./WorkerRequests";
 import { ArtworkReview } from "./ArtworkReview";
@@ -369,11 +369,7 @@ export function RequestPage({
               jobState={current.state}
               submitted={submitted}
             />
-            {status?.last_error && (
-              <p role="alert" className="warning">
-                {status.last_error}
-              </p>
-            )}
+            {status?.last_error && <Notice title="Last problem" message={status.last_error} />}
             {!status?.enabled && (
               <p className="warning">
                 Acquisition is not enabled. Configure the production worker or the explicit
@@ -856,7 +852,7 @@ export function RequestPage({
                         ? "Not yet verified"
                         : `Verified ${new Date(destination.verified_at * 1000).toLocaleString()}`}
                     </p>
-                    {destination.last_error && <p className="warning">{destination.last_error}</p>}
+                    <SavedError message={destination.last_error} />
                     <small className="identifier">
                       Historical publication manifest · {destination.manifest_sha256}
                     </small>

@@ -87,8 +87,14 @@ Docker delivery and both host acceptance results are tracked separately in #66.
 
 With no host configuration, start the real application in `single_user` mode
 over direct loopback HTTP. Use the fixed `_anonymous` identity. Azure, DNS, TLS
-and Entra are not setup requirements. Keep provider and worker services disabled
-until an operator configures them.
+and Entra are not setup requirements. Enable MusicBrainz search and metadata by
+default. Keep other provider and worker services disabled until configured.
+
+Let the administrator enable or disable MusicBrainz in System settings under
+Music search. The setting controls artist and album search and album details.
+It is enabled by default and respects the operator's read-only policy and host
+provider restrictions. Existing provider requests can finish after a change.
+When search is disabled, offer a link to Music search settings.
 
 Secure mode is optional. Use Entra ID for one tenant/user pair in production.
 Explicit local development uses `_anonymous` with a valid developer certificate

@@ -267,7 +267,8 @@ fn initialize_root_options(
         "environment": "single_user",
         "system_settings_read_only": !developer,
         "services": {
-            "discovery": [], "metadata": [], "artwork": [], "acquisition": [], "artist_images": []
+            "discovery": ["musicbrainz"], "metadata": ["musicbrainz"],
+            "artwork": [], "acquisition": [], "artist_images": []
         },
         "database": super::configuration::default_database(),
         "storage": storage,
@@ -356,6 +357,17 @@ mod tests {
         let saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(root.join(CONFIGURATION))?)?;
         assert_eq!(
+            saved["services"]["discovery"],
+            serde_json::json!(["musicbrainz"])
+        );
+        assert_eq!(
+            saved["services"]["metadata"],
+            serde_json::json!(["musicbrainz"])
+        );
+        assert_eq!(saved["services"]["artwork"], serde_json::json!([]));
+        assert_eq!(saved["services"]["acquisition"], serde_json::json!([]));
+        assert_eq!(saved["services"]["artist_images"], serde_json::json!([]));
+        assert_eq!(
             saved["database"],
             serde_json::to_value(Path::new("state").join("state.db"))?
         );
@@ -385,7 +397,8 @@ mod tests {
         drop(first);
         let raw = rusqlite::Connection::open(&database)?;
         raw.execute_batch(
-            "DROP TABLE library_change_scans;
+            "DROP TABLE music_search_settings;
+             DROP TABLE library_change_scans;
              DROP VIEW backup_activation_gate;
              DROP TRIGGER backup_gate_job_insert;
              DROP TRIGGER backup_gate_job_update;

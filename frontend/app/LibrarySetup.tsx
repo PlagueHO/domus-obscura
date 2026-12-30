@@ -10,6 +10,7 @@ import {
   Button,
   CompactTable,
   Empty,
+  SavedError,
   SettingsRow,
   StatusBadge,
   type Status,
@@ -104,7 +105,7 @@ export function LibraryFolderList({ locations }: { locations: Location[] }) {
                   ? "New albums are added here."
                   : "Checked against the primary during scans."}
             </p>
-            {location.last_error && <p className="warning">{location.last_error}</p>}
+            <SavedError message={location.last_error} />
             {location.automatic_scan && (
               <div className="library-scan-detail">
                 <p>
@@ -115,7 +116,7 @@ export function LibraryFolderList({ locations }: { locations: Location[] }) {
                     : (automaticScanLabels[location.automatic_scan.state] ?? "Status unknown")}
                 </p>
                 {location.automatic_scan.last_error ? (
-                  <p className="warning">{location.automatic_scan.last_error}</p>
+                  <SavedError message={location.automatic_scan.last_error} />
                 ) : location.automatic_scan.state === "pending" ? (
                   <p className="muted">Waiting for a worker or scan submission.</p>
                 ) : null}
@@ -153,7 +154,7 @@ export function LibraryFolderTable({ label, locations }: { label: string; locati
               <Icon name="folder" />
               <span className="library-folder-path">{libraryFolder(location)}</span>
             </div>
-            {location.last_error && <div className="warning">{location.last_error}</div>}
+            <SavedError message={location.last_error} />
           </td>
           <td>
             {!location.native_identity && <Badge tone="warning">Setup required</Badge>}

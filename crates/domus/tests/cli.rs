@@ -372,6 +372,16 @@ fn developer_init_uses_the_selected_root_without_creating_a_library()
     );
     assert!(root.join("config.json").is_file());
     assert!(root.join("state").join("state.db").is_file());
+    let configuration: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(root.join("config.json"))?)?;
+    assert_eq!(
+        configuration["services"]["discovery"],
+        serde_json::json!(["musicbrainz"])
+    );
+    assert_eq!(
+        configuration["services"]["metadata"],
+        serde_json::json!(["musicbrainz"])
+    );
     assert!(!root.join("application").exists());
     assert!(!root.join("developer-library").exists());
 

@@ -15,6 +15,8 @@ import {
   getIdleProviderSnapshot,
   subscribeProvider,
 } from "../api";
+import { useErrorNotice, type NoticeTone } from "../notices";
+import { FocusArt, Icon } from "./Media";
 import type { CatalogStatus } from "../../src/generated/CatalogStatus";
 
 export function providerWaitText(status?: CatalogStatus): string {
@@ -49,11 +51,16 @@ export function ProviderWaitNotice({
   error?: unknown;
 }) {
   return (
-    <div className="alert" data-slot="provider-wait" role="status">
-      <strong>Metadata request pending</strong>
-      <p>{providerWaitText(status)}</p>
-      {error !== undefined && <p>Provider status could not be read: {errorText(error)}</p>}
-      <p>No download or approval starts from this wait.</p>
+    <div className="alert alert-info" data-slot="provider-wait" role="status">
+      {alertBody(
+        "info",
+        "Metadata request pending",
+        providerWaitText(status),
+        <>
+          {error !== undefined && `Provider status could not be read: ${errorText(error)} `}
+          No download or approval starts from this wait.
+        </>,
+      )}
     </div>
   );
 }
@@ -321,42 +328,94 @@ export function HeaderCard({
   );
 }
 
-export function Alert({ error }: { error: unknown }) {
-  if (!error) return null;
-  return (
-    <div role="alert" data-slot="alert" className="alert">
-      <strong>The request could not finish.</strong>
-      <p>{errorText(error)}</p>
-      {error instanceof ApiError && error.status === 401 ? (
-        <a href="/auth/login">Sign in with Microsoft</a>
-      ) : error instanceof ApiError && error.providerState === "active" ? (
-        <p>
-          A provider request is active. Its completion time is unknown. Try the metadata action
-          later. It will not retry automatically.
-        </p>
-      ) : error instanceof ApiError && error.providerState === "saturated" ? (
-        <p>
-          Provider request capacity is full. Try the metadata action later. It will not retry
-          automatically.
-        </p>
-      ) : error instanceof ApiError &&
-        (error.providerState === "paused" || error.retryAfterSeconds === 4294967295) ? (
-        <p>
-          Provider requests are paused. Review the service before resuming. Repeating the action
-          will not clear this pause.
-        </p>
-      ) : error instanceof ApiError && error.retryAfterSeconds !== null ? (
-        <p>
-          At the time of this response, the service required a wait of at least{" "}
-          {error.retryAfterSeconds} {error.retryAfterSeconds === 1 ? "second" : "seconds"}. After
-          that wait, try the action again. It will not retry automatically.
-        </p>
-      ) : error instanceof ApiError && (error.status === 429 || error.status === 503) ? (
-        <p>The service is busy or unavailable. Try the action later.</p>
-      ) : error instanceof ApiError && (error.status === 400 || error.status === 409) ? null : (
-        <p>Check the service or setup, then try the action again.</p>
-      )}
+const alertBody = (tone: NoticeTone, title: string, message: string, children?: ReactNode) => (
+  <>
+    <Icon name={tone === "info" ? "clock" : "warning"} />
+    <div>
+      <p>
+        <strong>{title}.</strong> <span>{message}</span>
+        {children && !/[.!?]$/.test(message) ? "." : ""} {children}
+      </p>
     </div>
+  </>
+);
+
+/** The one compact error block. A recorded notice also appears in Notifications. */
+export function Notice({
+  tone = "warning",
+  title,
+  message,
+  children,
+  record = true,
+}: {
+  tone?: NoticeTone;
+  title: string;
+  message: string;
+  children?: ReactNode;
+  record?: boolean;
+}) {
+  useErrorNotice(tone, title, record ? message : undefined);
+  return (
+    <div role="alert" data-slot="alert" className={`alert alert-${tone}`}>
+      {alertBody(tone, title, message, children)}
+    </div>
+  );
+}
+
+/** A problem that the server saved earlier. It is not a new event, so it is not recorded. */
+export function SavedError({ message }: { message: string | null | undefined }) {
+  if (!message) return null;
+  return (
+    <div data-slot="saved-error" className="alert alert-warning">
+      {alertBody("warning", "Last problem", message)}
+    </div>
+  );
+}
+
+function describeError(error: unknown): {
+  tone: "warning" | "danger";
+  title: string;
+  hint?: ReactNode;
+} {
+  const api = error instanceof ApiError ? error : undefined;
+  const wait = (hint: string) => ({ tone: "warning" as const, title: "Try again later", hint });
+  if (api?.status === 401)
+    return {
+      tone: "warning",
+      title: "Sign in required",
+      hint: <a href="/auth/login">Sign in with Microsoft</a>,
+    };
+  if (api?.providerState === "active")
+    return wait(
+      "A provider request is active. Its completion time is unknown. It will not retry automatically.",
+    );
+  if (api?.providerState === "saturated")
+    return wait("Provider request capacity is full. It will not retry automatically.");
+  if (api && (api.providerState === "paused" || api.retryAfterSeconds === 4294967295))
+    return wait("Provider requests are paused. Review the service before resuming.");
+  if (api && api.retryAfterSeconds !== null)
+    return wait(
+      `Wait at least ${api.retryAfterSeconds} ${api.retryAfterSeconds === 1 ? "second" : "seconds"}. It will not retry automatically.`,
+    );
+  if (api?.status === 429 || api?.status === 503)
+    return wait("The service is busy or unavailable.");
+  if (api?.status === 400 || api?.status === 409)
+    return { tone: "warning", title: "Check and try again" };
+  return { tone: "danger", title: "Request failed", hint: "Check the service or setup." };
+}
+
+export function Alert({ error, record }: { error: unknown; record?: boolean }) {
+  if (!error) return null;
+  const { tone, title, hint } = describeError(error);
+  return (
+    <Notice
+      tone={tone}
+      title={title}
+      message={errorText(error)}
+      {...(record === undefined ? {} : { record })}
+    >
+      {hint}
+    </Notice>
   );
 }
 
@@ -432,6 +491,77 @@ export function TextField({
   );
 }
 
+export function MusicSearchCard({
+  title,
+  subtitle,
+  detail,
+  covers,
+  searchLabel,
+  fieldLabel,
+  placeholder,
+  value,
+  maxLength,
+  required = false,
+  disabled = false,
+  scopeControl,
+  onChange,
+  onSearch,
+}: {
+  title: string;
+  subtitle: string;
+  detail?: string;
+  covers: string[];
+  searchLabel: string;
+  fieldLabel: string;
+  placeholder: string;
+  value: string;
+  maxLength: number;
+  required?: boolean;
+  disabled?: boolean;
+  scopeControl?: ReactNode;
+  onChange: (value: string) => void;
+  onSearch: (value: string) => void;
+}) {
+  const id = useId();
+  return (
+    <header className="focus-header library-hero search-hero">
+      <div>
+        <h1>{title}</h1>
+        <p>{subtitle}</p>
+        {detail && <p className="focus-flow">{detail}</p>}
+        <form
+          role="search"
+          aria-label={searchLabel}
+          className="search-hero-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const term = value.trim();
+            if (!disabled && (!required || term)) onSearch(term);
+          }}
+        >
+          <label htmlFor={id} className="visually-hidden">
+            {fieldLabel}
+          </label>
+          <TextField
+            id={id}
+            type="search"
+            value={value}
+            maxLength={maxLength}
+            required={required}
+            placeholder={placeholder}
+            onChange={(event) => onChange(event.target.value)}
+          />
+          {scopeControl}
+          <Button type="submit" icon={<Icon name="search" />} disabled={disabled}>
+            Search
+          </Button>
+        </form>
+      </div>
+      <FocusArt covers={covers} />
+    </header>
+  );
+}
+
 /** One settings line: label and hint on the left, control or value on the right. */
 export function SettingsRow({
   label,
@@ -499,7 +629,15 @@ export function LoadingState({ label = "Loading" }: { label?: string }) {
   );
 }
 
-export function StartupState({ error, onRetry }: { error?: unknown; onRetry: () => void }) {
+export function StartupState({
+  error,
+  onRetry,
+  record,
+}: {
+  error?: unknown;
+  onRetry: () => void;
+  record?: boolean;
+}) {
   const signIn = error instanceof ApiError && error.status === 401;
   return (
     <div className="startup-state" data-slot="startup-state">
@@ -508,7 +646,7 @@ export function StartupState({ error, onRetry }: { error?: unknown; onRetry: () 
       ) : (
         <>
           <h2>{signIn ? "Sign in to continue" : "The application could not open"}</h2>
-          <Alert error={error} />
+          <Alert error={error} {...(record === undefined ? {} : { record })} />
           {!signIn && (
             <Button variant="secondary" onClick={onRetry}>
               Retry
@@ -551,6 +689,7 @@ export function Switch({
 }: {
   id: string;
   "aria-describedby"?: string;
+  disabled?: boolean;
   checked: boolean;
   onChange: (checked: boolean) => void;
 }) {

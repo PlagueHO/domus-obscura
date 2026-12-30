@@ -24,6 +24,51 @@ const RELEASE: &str = "20000000-0000-4000-8000-000000000001";
 const GROUP: &str = "30000000-0000-4000-8000-000000000001";
 
 #[test]
+fn catalog_distinguishes_rate_limiting_from_an_ambiguous_service_failure() -> TestResult {
+    use domus::application::catalog::complete_catalog;
+    use domus::infrastructure::catalog::CatalogReply;
+
+    for (status, expected) in [
+        (
+            429,
+            "MusicBrainz returned HTTP 429: the request was rate limited",
+        ),
+        (
+            503,
+            "MusicBrainz returned HTTP 503: it may be rate limited or unavailable",
+        ),
+    ] {
+        let directory = private::tempdir()?;
+        let mut store = Store::open(&directory.path().join("state.db"))?;
+        let permit = store.claim_catalog_request()?;
+        let query = CatalogQuery::artists("Fixture", 0, 1)?;
+        let result = complete_catalog(
+            &mut store,
+            query,
+            permit,
+            Ok(CatalogReply {
+                status,
+                body: Vec::new(),
+                retry_after_seconds: 120,
+            }),
+            CatalogQuery::parse_artists,
+        );
+        assert!(matches!(
+            result,
+            Err(Error::Catalog { reason, retry_after_seconds: 120 }) if reason == expected
+        ));
+        assert!(
+            store
+                .catalog_status()?
+                .known_retry_after_seconds
+                .unwrap_or(0)
+                >= 119
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn catalog_editions_are_bound_to_the_exact_group_and_provider_cursor() -> TestResult {
     let query = CatalogQuery::group_releases(GROUP, 0, 24, Default::default())?;
     let url = reqwest::Url::parse(query.source())?;

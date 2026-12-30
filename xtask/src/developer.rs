@@ -493,6 +493,8 @@ pub fn run(args: &[String]) -> TaskResult {
                     let port = listener.local_addr()?.port();
                     let mut document: serde_json::Value =
                         serde_json::from_slice(&std::fs::read(&configuration)?)?;
+                    document["services"]["discovery"] = serde_json::json!([]);
+                    document["services"]["metadata"] = serde_json::json!([]);
                     document["listen"] = format!("127.0.0.1:{port}").into();
                     document["origin"] = format!("http://127.0.0.1:{port}").into();
                     std::fs::write(&configuration, serde_json::to_vec_pretty(&document)?)?;

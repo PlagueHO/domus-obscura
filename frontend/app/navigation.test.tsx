@@ -32,9 +32,10 @@ describe("application navigation shell", () => {
   it("keeps utilities outside the groups", () => {
     const markup = renderToStaticMarkup(sidebar());
     const utilities = markup.slice(markup.indexOf("sidebar-utilities"));
-    for (const label of ["Diagnostics", "Component library", "System settings", "Account"]) {
+    for (const label of ["Diagnostics", "System settings", "Account"]) {
       expect(utilities).toContain(`aria-label="${label}"`);
     }
+    expect(markup).not.toContain("Component library");
     expect(markup.match(/Coming later/g)).toHaveLength(4);
   });
 

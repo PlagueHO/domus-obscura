@@ -18,6 +18,7 @@ import {
   DialogHeader,
   HeaderIconAction,
   IconBadge,
+  SavedError,
   SettingsRow,
   SettingsSaveButton,
   Subcard,
@@ -678,7 +679,11 @@ export function LibraryFolders({
                   : "Applying folder changes"}
           </strong>
           {change.waiting_reason && <p>{change.waiting_reason}</p>}
-          {change.last_error && <p className="warning">{change.last_error}</p>}
+          {change.last_error === "Cancelled before activation." ? (
+            <p>{change.last_error}</p>
+          ) : (
+            <SavedError message={change.last_error} />
+          )}
           {change.state === "approved" && (
             <Button
               variant="secondary"

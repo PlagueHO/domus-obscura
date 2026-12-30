@@ -8,6 +8,7 @@ import type { StoredQuestion } from "../src/generated/StoredQuestion";
 import type { LibrarySetup } from "../src/generated/LibrarySetup";
 import type { LibraryFolderUpdate } from "../src/generated/LibraryFolderUpdate";
 import { ApiError, request, type LocalStatus } from "./api";
+import { clearNotices, markNoticesRead, useErrorNotice, useNotices } from "./notices";
 import { StartupGate } from "./Startup";
 import { WorkerRequests } from "./WorkerRequests";
 import { useCommand, useResource } from "./hooks";
@@ -29,8 +30,10 @@ import {
   HeaderIconAction,
   InsetSubcard,
   LoadingState,
+  Notice,
   Pager,
   ProviderWaiting,
+  SavedError,
   SettingsRow,
   SettingsSaveButton,
   StatTile,
@@ -49,11 +52,18 @@ import { LibraryMaintenance } from "./LibraryMaintenance";
 import { DiagnosticsPage } from "./BackendConfiguration";
 import { Inbox } from "./Inbox";
 import { Search } from "./Search";
+import {
+  MusicSearchScope,
+  musicQueryFromRoute,
+  musicSearchLink,
+  parseMusicQuery,
+  type MusicQuery,
+} from "./MusicSearchScope";
+import { DownloadHome, FindMusicHero } from "./DownloadHome";
 import { Recovery, recoveryJobFilter } from "./Recovery";
 import { AlbumSelection, AlbumSelectionProvider, useAlbumSelection } from "./AlbumSelection";
 import {
   DrawnCover,
-  FocusHeader,
   HomeQueue,
   Icon,
   JobStatus,
@@ -61,7 +71,12 @@ import {
   QueuePage,
   groupJobs,
 } from "./components/Media";
-import { ApplicationSidebar, useSidebarCollapsed } from "./components/ApplicationSidebar";
+import {
+  ApplicationSidebar,
+  BottomBar,
+  useNarrow,
+  useSidebarCollapsed,
+} from "./components/ApplicationSidebar";
 
 function isSettingsRoute(route: string) {
   return route === "/settings" || route.startsWith("/settings?");
@@ -137,6 +152,31 @@ function SettingsDialog({
   );
 }
 
+function RecentErrors() {
+  const notices = useNotices();
+  if (!notices.length) return null;
+  return (
+    <Card title="Recent errors">
+      {notices.map((notice) => (
+        <Notice
+          key={notice.id}
+          tone={notice.tone}
+          title={notice.title}
+          message={notice.message}
+          record={false}
+        >
+          <time dateTime={new Date(notice.time).toISOString()}>
+            {new Date(notice.time).toLocaleTimeString()}
+          </time>
+        </Notice>
+      ))}
+      <Button variant="secondary" onClick={clearNotices}>
+        Clear errors
+      </Button>
+    </Card>
+  );
+}
+
 function LibraryFolderNotifications() {
   const [pages, setPages] = useState([0]);
   const after = pages.at(-1) ?? 0;
@@ -151,7 +191,8 @@ function LibraryFolderNotifications() {
   const visible = updates.error ? undefined : updates.data;
   return (
     <Card title="Library folder updates">
-      <Alert error={updates.error} />
+      {/* Already visible in this drawer, so "Recent errors" must not repeat it. */}
+      <Alert error={updates.error} record={false} />
       {updates.loading && !visible && <p role="status">Loading updates…</p>}
       {visible?.map((update) => (
         <div className="list-row" key={update.id}>
@@ -206,7 +247,6 @@ const artistLooks = [
 ] as const;
 const shelfLooks = [
   ["open", "violet", "Open shelf"],
-  ["wash", "amber", "Wash shelf"],
   ["ledge", "violet", "Ledge shelf"],
   ["spotlight", "coral", "Spotlight shelf"],
 ] as const;
@@ -313,7 +353,9 @@ function ComponentLibrary() {
             <StatusBadge key={status} status={status} />
           ))}
         </div>
-        <Alert error={new Error("Example failure message")} />
+        <Alert error={new Error("Example failure message")} record={false} />
+        <Alert error={new ApiError(409, "Example conflict message")} record={false} />
+        <Notice tone="info" title="Note" message="Example information message" record={false} />
         <EmptyState title="Nothing here yet" action={<Button variant="secondary">Add one</Button>}>
           Say what is missing and what to do next.
         </EmptyState>
@@ -321,8 +363,16 @@ function ComponentLibrary() {
       </Card>
       <Card title="Backend startup states">
         <StartupState onRetry={() => {}} />
-        <StartupState error={new Error("Check the service, then retry.")} onRetry={() => {}} />
-        <StartupState error={new ApiError(401, "authentication required")} onRetry={() => {}} />
+        <StartupState
+          error={new Error("Check the service, then retry.")}
+          onRetry={() => {}}
+          record={false}
+        />
+        <StartupState
+          error={new ApiError(401, "authentication required")}
+          onRetry={() => {}}
+          record={false}
+        />
       </Card>
       <Card title="Settings rows and stat tiles">
         <SettingsRow label="Primary library" hint="Where new albums are published.">
@@ -513,7 +563,7 @@ function ComponentLibrary() {
           respects reduced motion.
         </p>
       </Card>
-      <FocusHeader onSearch={() => document.getElementById("music-search")?.focus()} />
+      <FindMusicHero onSearch={() => {}} />
       <HomeQueue jobs={[]} onChanged={() => {}} disabled />
     </>
   );
@@ -588,11 +638,23 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
       ),
     );
   }, [local.data, jobs.data]);
-  const [term, setTerm] = useState("");
-  const [recent, setRecent] = useState<string[]>([]);
+  const [searchDraft, setSearchDraft] = useState<MusicQuery>(
+    () => musicQueryFromRoute(route) ?? { scope: "artist", term: "" },
+  );
+  const { term, scope } = searchDraft;
+  useEffect(() => {
+    function syncSearch() {
+      const search = musicQueryFromRoute(window.location.hash.slice(1));
+      if (search) setSearchDraft(search);
+    }
+    window.addEventListener("hashchange", syncSearch);
+    return () => window.removeEventListener("hashchange", syncSearch);
+  }, []);
+  const [recent, setRecent] = useState<MusicQuery[]>([]);
   const [problemsOpen, setProblemsOpen] = useState(false);
   const [utility, setUtility] = useState<"account" | null>(null);
   const [sidebarCollapsed, toggleSidebar] = useSidebarCollapsed();
+  const narrow = useNarrow();
   useEffect(() => {
     function close(event: KeyboardEvent) {
       if (event.key === "Escape") {
@@ -605,6 +667,12 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
   }, []);
   const problems = groupJobs(jobs.data ?? []).attention;
   const problemCount = problems.length + (local.data?.last_error ? 1 : 0);
+  useErrorNotice("warning", "Worker problem", local.data?.last_error);
+  const notices = useNotices();
+  const unread = notices.filter((notice) => notice.unread).length;
+  useEffect(() => {
+    if (problemsOpen && unread) markNoticesRead();
+  }, [problemsOpen, unread]);
   const locationCommand = useCommand();
   const [moreLocations, setMoreLocations] = useState<{
     base: Location[] | undefined;
@@ -639,10 +707,24 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
     changed();
     window.location.hash = `/request/${job}/${version}`;
   }
+  function runSearch(search: MusicQuery) {
+    if (!search.term) return;
+    setSearchDraft(search);
+    if (search.scope !== "library")
+      setRecent((current) =>
+        [
+          search,
+          ...current.filter((item) => item.term !== search.term || item.scope !== search.scope),
+        ].slice(0, 8),
+      );
+    window.location.hash = musicSearchLink(search);
+  }
   let page;
   if (route.startsWith("/search")) {
-    const search = new URLSearchParams(route.split("?")[1]).get("q") ?? "";
-    page = <Search key={search} term={search} locations={locations} />;
+    const search = musicQueryFromRoute(route);
+    page = (
+      <Search term={search?.term ?? ""} scope={search?.scope === "album" ? "album" : "artist"} />
+    );
   } else if (parts[1] === "artist" && routeId) {
     page = (
       <Artist
@@ -797,56 +879,25 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
     page = <ComponentLibrary />;
   } else {
     page = (
-      <>
-        <FocusHeader onSearch={() => document.getElementById("music-search")?.focus()} />
-        {setup.data && (!setup.data.settings || locations.length === 0) && (
-          <Card title="Local setup is incomplete">
-            <p>
-              Complete the setup wizard to select a primary library and save shared output policy.
-            </p>
-            <a href="#/settings">Open System Settings</a>
-          </Card>
-        )}
-        <Alert error={jobs.error} />
-        {jobs.loading && !jobs.data ? (
-          <p role="status">Reading the saved queue…</p>
-        ) : jobs.data ? (
-          <HomeQueue
-            jobs={jobs.data ?? []}
-            onChanged={changed}
-            disabled={jobs.loading || Boolean(jobs.error)}
-          />
-        ) : null}
-        <div className="home-grid">
-          <HeaderCard
-            title="Suggested next"
-            className="suggestions"
-            actions={<Badge>Coming later</Badge>}
-          >
-            <EmptyState title="No suggestions yet">
-              A future service will fill this book with artists and albums.
-            </EmptyState>
-          </HeaderCard>
-          <HeaderCard title="Recent searches">
-            <p className="muted">From this browser session. Select one to search again.</p>
-            <div className="recent-searches">
-              {recent.map((value) => (
-                <a
-                  key={value}
-                  className="button button-secondary"
-                  href={`#/search?q=${encodeURIComponent(value)}`}
-                >
-                  {value}
-                </a>
-              ))}
-              {!recent.length && <EmptyState title="Your searches will appear here" />}
-            </div>
-            <a href="#/library">Browse the indexed library</a>
-          </HeaderCard>
-        </div>
-      </>
+      <DownloadHome
+        location={locations.find((item) => item.kind === "main")?.id}
+        setupIncomplete={Boolean(setup.data && (!setup.data.settings || locations.length === 0))}
+        jobs={jobs}
+        recent={recent}
+        onSearch={(term, scope) => runSearch({ term, scope })}
+        onChanged={changed}
+      />
     );
   }
+  const navigation = {
+    route,
+    settingsOpen,
+    accountOpen: utility === "account",
+    onAccountToggle: () => {
+      setUtility(utility === "account" ? null : "account");
+      setProblemsOpen(false);
+    },
+  };
   return (
     <div className="app-shell">
       <a
@@ -890,43 +941,51 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
           className="orbit-search"
           onSubmit={(event) => {
             event.preventDefault();
-            const value = term.trim();
-            if (!value) return;
-            setRecent((current) =>
-              [value, ...current.filter((item) => item !== value)].slice(0, 12),
-            );
-            window.location.hash = `/search?q=${encodeURIComponent(value)}`;
+            runSearch(parseMusicQuery(term, scope));
           }}
         >
-          <Icon name="search" />
+          <Button
+            type="submit"
+            variant="ghost"
+            className="icon-button"
+            aria-label="Run search"
+            title="Run search"
+          >
+            <Icon name="search" />
+          </Button>
           <label className="sr-only" htmlFor="music-search">
-            Search Music artists and albums
+            Search music
           </label>
           <input
             id="music-search"
             type="search"
             value={term}
-            onChange={(event) => setTerm(event.target.value)}
-            placeholder=" "
+            onChange={(event) => setSearchDraft({ scope, term: event.target.value })}
+            placeholder={
+              scope === "artist"
+                ? "Artist name"
+                : scope === "album"
+                  ? "Album title"
+                  : "Search Library"
+            }
             maxLength={256}
             required
           />
-          <span className="search-prompt" aria-hidden="true">
-            Search Music artists or albums
-          </span>
           {term && (
             <Button
               variant="ghost"
-              className="icon-button search-clear"
+              className="icon-button"
               aria-label="Clear search"
+              title="Clear search"
               onClick={() => {
-                setTerm("");
+                setSearchDraft({ scope, term: "" });
                 document.getElementById("music-search")?.focus();
               }}
             >
               <Icon name="close" />
             </Button>
           )}
+          <MusicSearchScope value={scope} onChange={(scope) => setSearchDraft({ scope, term })} />
         </form>
         <div className="orbit-tools">
           <a
@@ -940,11 +999,13 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
           <Button
             variant="ghost"
             className="icon-button notification-button"
-            aria-label={
-              problemCount
-                ? `Open notifications, ${problemCount} need attention on this page`
-                : "Open notifications"
-            }
+            aria-label={[
+              "Open notifications",
+              problemCount ? `${problemCount} need attention on this page` : "",
+              unread ? `${unread} new ${unread === 1 ? "error" : "errors"}` : "",
+            ]
+              .filter(Boolean)
+              .join(", ")}
             title="Notifications"
             aria-expanded={problemsOpen}
             onClick={() => {
@@ -953,21 +1014,19 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
             }}
           >
             <Icon name="bell" />
-            {problemCount > 0 && <span className="notification-dot" />}
+            {(problemCount > 0 || unread > 0) && <span className="notification-dot" />}
           </Button>
         </div>
       </header>
-      <ApplicationSidebar
-        route={route}
-        settingsOpen={settingsOpen}
-        accountOpen={utility === "account"}
-        onAccountToggle={() => {
-          setUtility(utility === "account" ? null : "account");
-          setProblemsOpen(false);
-        }}
-        collapsed={sidebarCollapsed}
-        onToggleCollapse={toggleSidebar}
-      />
+      {narrow ? (
+        <BottomBar {...navigation} />
+      ) : (
+        <ApplicationSidebar
+          {...navigation}
+          collapsed={sidebarCollapsed}
+          onToggleCollapse={toggleSidebar}
+        />
+      )}
       <main id="main" tabIndex={-1}>
         <ProviderWaiting />
         <nav className="breadcrumbs" aria-label="Current location">
@@ -985,7 +1044,7 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
             </div>
             <Alert error={local.error} />
             <Alert error={jobs.error} />
-            {local.data?.last_error && <p className="warning">{local.data.last_error}</p>}
+            <SavedError message={local.data?.last_error} />
             <a href="#/inbox">Open saved decisions and recovery actions</a>
             <Alert error={decisions.error} />
             {problems.length ? (
@@ -999,6 +1058,7 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
             ) : (
               !local.data?.last_error && <Empty>No problems in the loaded queue page.</Empty>
             )}
+            <RecentErrors />
             <LibraryFolderNotifications />
           </aside>
         )}

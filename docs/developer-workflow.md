@@ -323,8 +323,9 @@ targets. To perform setup separately, build first and explicitly confirm:
 On Linux, use `cargo task dev-setup --confirm-fresh`. Stop if setup fails.
 
 Setup creates private application storage, editable shared system policy, and
-a scan-only worker. It does not create or select a media library. Providers,
-downloads, and sharing stay disabled. It uses `single_user` HTTP on
+a scan-only worker. It does not create or select a media library. MusicBrainz
+search and metadata are enabled. Other providers, downloads, and sharing stay
+disabled. It uses `single_user` HTTP on
 `127.0.0.1:8080`. It does not change certificate trust.
 
 Setup refuses a nonempty root without `config.json`.
@@ -605,8 +606,8 @@ references still take precedence over application-managed account settings.
 2. Start the selected application. Open only its reported loopback URL.
 3. Browse saved Library pages. Refresh the index view without starting a scan.
    An empty fresh library is not proof that existing media was indexed.
-4. Inspect System settings, the queue, and Decisions. Providers remain disabled
-   in a fresh setup. Host configuration is read-only to the application.
+4. Inspect System settings, the queue, and Decisions. Fresh setup enables
+   MusicBrainz search and metadata. Host configuration is read-only to the application.
 5. After approval for a generated-fixture policy change, save one shared setting.
    Stop and restart. Check that the saved value and library binding remain.
 6. Stop the application. Confirm normal process/container exit. Retain state.

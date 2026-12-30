@@ -10,6 +10,7 @@ use domus::domain::library::LibraryIndexKind;
 use domus::domain::{AudioFormat, JobState, LibraryPath, OutputSettings, Page};
 use domus::infrastructure::api::{
     ApproveArtwork, ApproveSourceCandidate, CatalogBatchPlanRequest, CatalogPlanRequest,
+    MusicSearchState,
 };
 use domus::infrastructure::browser::BrowserAssets;
 use domus::infrastructure::catalog::{CatalogQuery, CatalogResult};
@@ -695,6 +696,34 @@ impl Fixture {
             }
             ("GET", "/api/system/configuration") => {
                 return json_response(self.configuration.read()?);
+            }
+            ("GET", "/api/system/music-search") => {
+                let settings = self.store.music_search_settings()?;
+                let services = self.configuration.read()?.active.services;
+                return json_response(MusicSearchState::new(
+                    settings.version,
+                    settings.enabled,
+                    &services,
+                ));
+            }
+            ("PUT", "/api/system/music-search") => {
+                if self.read_only {
+                    return Err(Error::Conflict("System settings are read-only.".into()));
+                }
+                let value = decode::<Value>(body)?;
+                let version = value["expected_version"]
+                    .as_i64()
+                    .ok_or_else(|| Error::InvalidInput("expected_version is required".into()))?;
+                let enabled = value["enabled"]
+                    .as_bool()
+                    .ok_or_else(|| Error::InvalidInput("enabled is required".into()))?;
+                let settings = self.store.save_music_search_settings(version, enabled)?;
+                let services = self.configuration.read()?.active.services;
+                return json_response(MusicSearchState::new(
+                    settings.version,
+                    settings.enabled,
+                    &services,
+                ));
             }
             ("POST", "/api/system/configuration/sections/validate") => {
                 let command = self.configuration_command(body)?;

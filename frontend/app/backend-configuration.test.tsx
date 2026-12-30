@@ -51,7 +51,15 @@ const state: BackendConfigurationState = {
   changed_sections: [],
 };
 function render(data: BackendConfigurationState | undefined, error?: Error, loading = false) {
-  vi.mocked(useResource).mockReturnValue({ data, error, loading, refresh: vi.fn() });
+  vi.mocked(useResource).mockImplementation((_load, key) => ({
+    data:
+      key === "music-search-settings"
+        ? { version: 1, enabled: true, host_enabled: true, discovery_enabled: true }
+        : data,
+    error,
+    loading,
+    refresh: vi.fn(),
+  }));
   return renderToStaticMarkup(<BackendConfiguration />);
 }
 beforeEach(() => {
@@ -233,15 +241,26 @@ describe("operator-owned host configuration", () => {
       ].map((match) => match[1]),
     ).toEqual(expected);
   });
-  it.each([
-    ["music_search", "Music search"],
-    ["music_artwork", "Album artwork"],
-  ])("shows %s as a placeholder without provider controls", (section, title) => {
-    vi.stubGlobal("location", { hash: `#/settings?section=${section}` });
+  it("shows Album artwork as a placeholder without provider controls", () => {
+    vi.stubGlobal("location", { hash: "#/settings?section=music_artwork" });
     const markup = render(state);
-    expect(markup).toContain(`<h2>${title}</h2>`);
+    expect(markup).toContain("<h2>Album artwork</h2>");
     expect(markup).toContain("Settings are not available yet.");
     expect(markup).not.toContain("Artist photo links");
+  });
+  it("shows the MusicBrainz switch in Music search", () => {
+    vi.stubGlobal("location", { hash: "#/settings?section=music_search" });
+    const markup = render(state);
+    expect(markup).toContain("Enable MusicBrainz");
+    expect(markup).toContain('role="switch"');
+    expect(markup).not.toContain("Settings are not available yet.");
+  });
+  it("explains when MusicBrainz cannot be changed under a read-only policy", () => {
+    vi.stubGlobal("location", { hash: "#/settings?section=music_search" });
+    const active = { ...configuration, system_settings_read_only: true };
+    const markup = render({ ...state, active, saved: active });
+    expect(markup).toContain("System settings are read-only.");
+    expect(markup).toMatch(/<input[^>]*disabled[^>]*role="switch"/);
   });
   it("shows guarded artist photo controls in the Artist photos section", () => {
     vi.stubGlobal("location", { hash: "#/settings?section=music_artist_photos" });

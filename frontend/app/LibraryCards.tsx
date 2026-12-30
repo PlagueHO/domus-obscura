@@ -12,6 +12,11 @@ export type Tone = "violet" | "coral" | "amber";
 
 const tones: Tone[] = ["violet", "coral", "amber"];
 
+/** A stable card colour for provider records, which have text identifiers. */
+export function toneFor(id: string): Tone {
+  return tones[Array.from(id).reduce((sum, char) => sum + char.charCodeAt(0), 0) % tones.length]!;
+}
+
 export function libraryLink(location: number, values: Record<string, string | number>) {
   return `#/library?${query({ location, ...values })}`;
 }
@@ -94,16 +99,19 @@ export function ArtistCard({
   artist,
   look = "portrait",
   size = "medium",
+  href,
 }: {
   location: number;
   artist: LibraryArtist;
   look?: ArtistLook;
   size?: CardSize;
+  /** Replaces the link to the artist's albums in the library. */
+  href?: string;
 }) {
   return (
     <a
       className={`library-card artist-${look} card-${size} tone-${tones[artist.id % tones.length]}`}
-      href={libraryLink(location, { view: "albums", artist: artist.id })}
+      href={href ?? libraryLink(location, { view: "albums", artist: artist.id })}
     >
       <div className="monogram" aria-hidden="true">
         {Array.from(artist.name)[0]?.toLocaleUpperCase()}
@@ -155,7 +163,7 @@ export function Shelf({
   title: string;
   icon?: IconName;
   tone?: Tone;
-  look?: "open" | "wash" | "spotlight" | "ledge";
+  look?: "open" | "spotlight" | "ledge";
   action?: ReactNode;
   wrap?: boolean;
   children: ReactNode;
@@ -191,6 +199,7 @@ export function Shelf({
             <>
               <Button
                 variant="secondary"
+                className="round-action"
                 aria-label={`Scroll ${title} back`}
                 onClick={() => scroll(-1)}
               >
@@ -198,6 +207,7 @@ export function Shelf({
               </Button>
               <Button
                 variant="secondary"
+                className="round-action"
                 aria-label={`Scroll ${title} forward`}
                 onClick={() => scroll(1)}
               >

@@ -11,6 +11,7 @@ const css = stylesheet.replace(
 async function collapsedTray(page: Page, current: number, count: number) {
   await page.setContent(`
     <style>${css}</style>
+    <main>
     <div style="height: 150vh"></div>
     <p id="last-content">Last page content</p>
     <section class="album-selection">
@@ -33,6 +34,7 @@ async function collapsedTray(page: Page, current: number, count: number) {
         <div class="tray-drawer" hidden></div>
       </div>
     </section>
+    </main>
   `);
   await page.evaluate(() => document.fonts.ready);
 }
@@ -103,68 +105,43 @@ test("desktop tray uses the compact heading and keeps its rail layout", async ({
   await expect(page.locator(".step-rail li").first()).toHaveCSS("padding-left", "10px");
 });
 
-test("short mobile sidebar scrolls to the account control without shrinking targets", async ({
-  page,
-}, testInfo) => {
-  test.skip(testInfo.project.name !== "narrow", "Narrow sidebar checks");
+test("short phone bottom bar keeps large targets and opens Manage", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "narrow", "Phone navigation checks");
   await page.setViewportSize({ width: 375, height: 480 });
   await page.goto("/");
   await page.addStyleTag({ content: css });
-  const application = page.locator(".application-sidebar");
-  await expect(application).toHaveAttribute("data-collapsed", "true");
-  for (const chevron of await application.locator(".sidebar-chevron").all()) {
-    await expect(chevron).toBeVisible();
-  }
-  const account = application.getByRole("button", { name: "Account", exact: true });
-  await application.getByRole("button", { name: "Expand sidebar" }).focus();
-  for (let index = 0; index < 20; index++) {
-    if (await account.evaluate((element) => element === document.activeElement)) break;
-    await page.keyboard.press("Tab");
-  }
-
-  const sidebar = await application.evaluate((element) => {
-    const account = element.querySelector('[aria-label="Account"]')!;
-    const sidebarBounds = element.getBoundingClientRect();
-    const accountBounds = account.getBoundingClientRect();
-    return {
-      accountFocused: document.activeElement === account,
-      accountVisible:
-        accountBounds.top >= sidebarBounds.top && accountBounds.bottom <= sidebarBounds.bottom,
-      accountHeight: accountBounds.height,
-      // Links in closed groups have no box.
-      controlHeights: Array.from(element.querySelectorAll(".side-link"))
-        .filter((control) => control.checkVisibility())
-        .map((control) => control.getBoundingClientRect().height),
-      clientHeight: element.clientHeight,
-      scrollHeight: element.scrollHeight,
-      scrollTop: element.scrollTop,
-    };
+  const bar = page.locator(".bottom-bar");
+  await expect(page.locator(".application-sidebar")).toHaveCount(0);
+  const heights = (selector: string) =>
+    bar
+      .locator(selector)
+      .evaluateAll((controls) => controls.map((control) => control.getBoundingClientRect().height));
+  const main = await heights(":scope > .side-link");
+  expect(main).toHaveLength(5);
+  expect(main.every((height) => height >= 44)).toBe(true);
+  await expect(bar.getByRole("button", { name: "Account", exact: true })).toBeInViewport({
+    ratio: 1,
   });
-  expect(sidebar.accountFocused).toBe(true);
-  expect(sidebar.accountVisible).toBe(true);
-  expect(sidebar.accountHeight).toBeGreaterThanOrEqual(44);
-  // Three group headers, six Music links and four utilities.
-  expect(sidebar.controlHeights).toHaveLength(13);
-  expect(sidebar.controlHeights.every((height) => height >= 44)).toBe(true);
-  expect(sidebar.scrollHeight).toBeGreaterThan(sidebar.clientHeight);
-  expect(sidebar.scrollTop).toBeGreaterThan(0);
+
+  const manage = bar.getByRole("button", { name: "Manage", exact: true });
+  await manage.press("Enter");
+  await expect(bar.getByRole("link", { name: "Recovery", exact: true })).toBeInViewport({
+    ratio: 1,
+  });
+  const menu = await heights(".bottom-menu .side-link");
+  expect(menu).toHaveLength(5);
+  expect(menu.every((height) => height >= 44)).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(bar.locator(".bottom-menu")).toBeHidden();
+  await expect(manage).toBeFocused();
 });
 
-test("sidebar groups and collapse control work from the keyboard across widths", async ({
-  page,
-}, testInfo) => {
+test("sidebar groups and collapse control work from the keyboard", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "narrow", "Sets its own widths");
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/");
   const sidebar = page.locator(".application-sidebar");
   await expect(sidebar).toHaveAttribute("data-collapsed", "false");
-  await page.setViewportSize({ width: 375, height: 800 });
-  await expect(sidebar).toHaveAttribute("data-collapsed", "true");
-
-  await sidebar.getByRole("button", { name: "Expand sidebar" }).press("Enter");
-  await expect(sidebar.getByRole("button", { name: "Collapse sidebar" })).toBeFocused();
-  await expect(sidebar).toHaveAttribute("data-collapsed", "false");
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
 
   const music = sidebar.locator('summary[aria-label="Music"]');
   const tv = sidebar.locator('summary[aria-label="TV shows"]');
@@ -181,6 +158,12 @@ test("sidebar groups and collapse control work from the keyboard across widths",
 
   await sidebar.getByRole("button", { name: "Collapse sidebar" }).press("Enter");
   await expect(sidebar.getByRole("button", { name: "Expand sidebar" })).toBeFocused();
+  await expect(sidebar).toHaveAttribute("data-collapsed", "true");
+
+  await page.setViewportSize({ width: 375, height: 800 });
+  await expect(sidebar).toHaveCount(0);
+  await expect(page.locator(".bottom-bar")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
 });
 
 test("the connected selection tray keeps its collapsed page clearance at 390px", async ({
@@ -198,8 +181,9 @@ test("the connected selection tray keeps its collapsed page clearance at 390px",
   );
   await page.goto("/");
   await page.addStyleTag({ content: css });
-  await page.getByRole("searchbox").fill("Browser");
-  await page.getByRole("searchbox").press("Enter");
+  const search = page.getByRole("searchbox", { name: "Search music", exact: true });
+  await search.fill("Album:Browser");
+  await search.press("Enter");
   await page.getByRole("button", { name: "Select Browser Album 1", exact: true }).click();
   await expect(page.getByRole("button", { name: "Open selection", exact: true })).toBeVisible();
   await expect(page.locator(".tray-drawer")).toBeHidden();

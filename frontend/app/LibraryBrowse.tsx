@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { LibraryAlbum } from "../src/generated/LibraryAlbum";
 import type { LibraryArtist } from "../src/generated/LibraryArtist";
 import type { LibraryFile } from "../src/generated/LibraryFile";
@@ -7,10 +7,21 @@ import type { LibraryRefresh } from "../src/generated/LibraryRefresh";
 import type { LibraryTrackPage } from "../src/generated/LibraryTrackPage";
 import type { WorkerRequest } from "../src/generated/WorkerRequest";
 import { query, request } from "./api";
+import { musicSearchLink } from "./MusicSearchScope";
 import { useCommand, useResource } from "./hooks";
-import { Alert, Badge, Button, Empty, HeaderCard, LoadingState, Pager } from "./components/ui";
+import {
+  Alert,
+  Badge,
+  Button,
+  Empty,
+  HeaderCard,
+  LoadingState,
+  Pager,
+  SavedError,
+} from "./components/ui";
 import { AlbumArt, AlbumCards, Shelf, libraryLink, songCount } from "./LibraryCards";
 import { LibraryIndex } from "./LibraryIndex";
+import { FocusArt, Icon } from "./components/Media";
 
 export { libraryLink };
 
@@ -118,7 +129,7 @@ export function FolderRefresh({
             : "Folder refresh completed."}
         </p>
       )}
-      {work.data?.last_error && <p className="warning">{work.data.last_error}</p>}
+      <SavedError message={work.data?.last_error} />
       {accepted?.request && state === "failed" && (
         <Button
           variant="secondary"
@@ -142,8 +153,21 @@ export function FolderRefresh({
             : new Date(coverage.data.folder_observed_at * 1000).toLocaleString()}
         </p>
       )}
-      {coverage.data?.folder_error && <p className="warning">{coverage.data.folder_error}</p>}
+      <SavedError message={coverage.data?.folder_error} />
     </section>
+  );
+}
+
+function Facts({ items }: { items: [label: string, value: ReactNode, wide?: boolean][] }) {
+  return (
+    <dl className="library-details">
+      {items.map(([label, value, wide]) => (
+        <div key={label} className={wide ? "wide" : undefined}>
+          <dt>{label}</dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
@@ -151,10 +175,15 @@ export function LibraryFileDetails({
   location,
   entry,
   revision = 0,
+  actions,
+  children,
 }: {
   location: number;
   entry: number;
   revision?: number;
+  actions?: ReactNode;
+  /** Page notices, shown between the title panel and the details. */
+  children?: ReactNode;
 }) {
   const file = useResource(
     (signal) =>
@@ -166,79 +195,109 @@ export function LibraryFileDetails({
   const metadata = file.data?.metadata;
   const tags = metadata?.tags;
   const audio = metadata?.audio;
+  const asset = metadata?.status === "asset";
+  const path = file.data?.relative_path;
+  const summary = [
+    audio?.format,
+    audio?.duration_ms ? duration(audio.duration_ms) : undefined,
+    audio?.sample_rate ? `${audio.sample_rate / 1000} kHz` : undefined,
+    metadata?.size ? fileSize(metadata.size) : undefined,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
-    <section>
+    <>
+      <header className="focus-header library-hero">
+        <div>
+          <h1>{tags?.title ?? path?.split("/").at(-1) ?? "Library file"}</h1>
+          {tags && (tags.artists.length > 0 || tags.album) && (
+            <p>{[tags.artists.join("; "), tags.album].filter(Boolean).join(" · ")}</p>
+          )}
+          {summary && <p className="focus-flow">{summary}</p>}
+          {file.data && (
+            <p>
+              <Badge>{metadata?.status}</Badge>{" "}
+              {file.data.present
+                ? "Present in saved observation"
+                : "Not present in the last complete observation"}
+            </p>
+          )}
+          <div className="actions">{actions}</div>
+        </div>
+        <FocusArt />
+      </header>
+      {children}
       <Alert error={file.error} />
-      <Button variant="secondary" disabled={file.loading} onClick={file.refresh}>
-        Reload saved file details
-      </Button>
       {file.loading && <p role="status">Reading saved file details…</p>}
       {file.data && (
         <>
-          <h3>{file.data.relative_path}</h3>
           {Boolean(file.error) && (
             <p className="warning">Showing an older saved response. It is not current evidence.</p>
           )}
-          <p>
-            <Badge>{metadata?.status}</Badge> ·{" "}
-            {file.data.present
-              ? "Present in saved observation"
-              : "Not present in the last complete observation"}
-          </p>
-          <p>
-            Observed:{" "}
-            {file.data.observed_at === null
-              ? "Unknown"
-              : new Date(file.data.observed_at * 1000).toLocaleString()}
-          </p>
-          {metadata?.error && <p className="warning">{metadata.error}</p>}
-          <dl className="library-details">
-            <dt>Title tag</dt>
-            <dd>{tags?.title ?? "Unknown"}</dd>
-            <dt>Track artists</dt>
-            <dd>{tags?.artists.join("; ") || "Unknown"}</dd>
-            <dt>Album artists</dt>
-            <dd>{tags?.album_artists.join("; ") || "Unknown"}</dd>
-            <dt>Album tag</dt>
-            <dd>{tags?.album ?? "Unknown"}</dd>
-            <dt>Date</dt>
-            <dd>{tags?.date ?? "Unknown"}</dd>
-            <dt>Track / total</dt>
-            <dd>{tags?.track ?? "Unknown"}</dd>
-            <dt>Disc / total</dt>
-            <dd>{tags?.disc ?? "Unknown"}</dd>
-            <dt>Format</dt>
-            <dd>{audio?.format ?? "Not inspected as audio"}</dd>
-            <dt>Sample rate</dt>
-            <dd>{audio?.sample_rate ? `${audio.sample_rate} Hz` : "Unknown"}</dd>
-            <dt>Channels</dt>
-            <dd>{audio?.channels ?? "Unknown"}</dd>
-            <dt>Bits per sample</dt>
-            <dd>{audio?.bits_per_sample ?? "Unknown"}</dd>
-            <dt>Header bitrate</dt>
-            <dd>
-              {audio?.bitrate_kbps
-                ? `${audio.bitrate_kbps} kbps; not a whole-file CBR check`
-                : "Unknown"}
-            </dd>
-            <dt>Header duration</dt>
-            <dd>{audio?.duration_ms === null ? "Unknown" : `${audio?.duration_ms} ms`}</dd>
-            <dt>Embedded cover</dt>
-            <dd>{tags?.embedded_cover ? "Observed; not extracted" : "Not observed"}</dd>
-            <dt>Size</dt>
-            <dd>{metadata?.size === null ? "Unknown" : `${metadata?.size} bytes`}</dd>
-          </dl>
-          {tags &&
-            Object.entries(tags.identifiers).map(([key, values]) => (
-              <p key={key}>
-                {key}: {values?.join("; ")}
-              </p>
-            ))}
+          <SavedError message={metadata?.error} />
+          {!asset && (
+            <>
+              <Shelf title="Song tags" icon="disc" wrap>
+                <Facts
+                  items={[
+                    ["Title tag", tags?.title ?? "Unknown"],
+                    ["Track artists", tags?.artists.join("; ") || "Unknown"],
+                    ["Album artists", tags?.album_artists.join("; ") || "Unknown"],
+                    ["Album tag", tags?.album ?? "Unknown"],
+                    ["Date", tags?.date ?? "Unknown"],
+                    ["Track / total", tags?.track ?? "Unknown"],
+                    ["Disc / total", tags?.disc ?? "Unknown"],
+                    [
+                      "Embedded cover",
+                      tags?.embedded_cover ? "Observed; not extracted" : "Not observed",
+                    ],
+                    ...Object.entries(tags?.identifiers ?? {}).map(
+                      ([key, values]): [string, string] => [key, values?.join("; ") ?? ""],
+                    ),
+                  ]}
+                />
+              </Shelf>
+              <Shelf title="Audio" icon="music" tone="coral" wrap>
+                <Facts
+                  items={[
+                    ["Format", audio?.format ?? "Not inspected as audio"],
+                    ["Sample rate", audio?.sample_rate ? `${audio.sample_rate} Hz` : "Unknown"],
+                    ["Channels", audio?.channels ?? "Unknown"],
+                    ["Bits per sample", audio?.bits_per_sample ?? "Unknown"],
+                    [
+                      "Header bitrate",
+                      audio?.bitrate_kbps
+                        ? `${audio.bitrate_kbps} kbps; not a whole-file CBR check`
+                        : "Unknown",
+                    ],
+                    [
+                      "Header duration",
+                      audio?.duration_ms === null ? "Unknown" : `${audio?.duration_ms} ms`,
+                    ],
+                  ]}
+                />
+              </Shelf>
+            </>
+          )}
+          <Shelf title="File" icon="folder" tone="amber" wrap>
+            <Facts
+              items={[
+                ["Path in library", file.data.relative_path, true],
+                ["Size", metadata?.size === null ? "Unknown" : `${metadata?.size} bytes`],
+                [
+                  "Observed",
+                  file.data.observed_at === null
+                    ? "Unknown"
+                    : new Date(file.data.observed_at * 1000).toLocaleString(),
+                ],
+              ]}
+            />
+          </Shelf>
           <p className="muted">
             Tags and header properties do not prove an exact edition, full audio integrity or
             acquisition eligibility.
           </p>
-          {metadata?.status === "asset" && /\.jpe?g$/i.test(file.data.relative_path) && (
+          {asset && /\.jpe?g$/i.test(file.data.relative_path) && (
             <>
               <Button
                 variant="secondary"
@@ -269,7 +328,7 @@ export function LibraryFileDetails({
           )}
         </>
       )}
-    </section>
+    </>
   );
 }
 
@@ -395,18 +454,19 @@ export function LibraryBrowser({
   const artistName = artist ? (selectedArtist.data?.name ?? albums[0]?.artist) : undefined;
   const current = album && !entry ? selected.data : undefined;
   const failed = result.error || selected.error || selectedArtist.error || coverage.error;
-  const title = entry
-    ? "Library file"
-    : album
-      ? "Album"
-      : artist
-        ? (artistName ?? "Artist")
-        : artists
-          ? "Artists"
-          : "Albums";
+  const title = album
+    ? "Album"
+    : artist
+      ? (artistName ?? "Artist")
+      : artists
+        ? "Artists"
+        : "Albums";
   const refresh = (
     <Button
       variant="secondary"
+      className="round-action"
+      aria-label="Refresh"
+      title="Refresh"
       disabled={result.loading || selected.loading || selectedArtist.loading || coverage.loading}
       onClick={() => {
         result.refresh();
@@ -416,9 +476,33 @@ export function LibraryBrowser({
         setRevision((value) => value + 1);
       }}
     >
-      Refresh
+      <Icon name="refresh" />
     </Button>
   );
+  const notices = (
+    <>
+      <Alert error={failed} />
+      {Boolean(failed) && (
+        <p className="warning">
+          Retained responses are older saved evidence. Reload before using them as current
+          information.
+        </p>
+      )}
+      {coverage.data && <ScanStatus coverage={coverage.data} />}
+    </>
+  );
+  if (entry)
+    return (
+      <LibraryFileDetails
+        key={`${location}:${entry}`}
+        location={location}
+        entry={entry}
+        revision={revision}
+        actions={refresh}
+      >
+        {notices}
+      </LibraryFileDetails>
+    );
   return (
     <>
       {current ? (
@@ -433,7 +517,7 @@ export function LibraryBrowser({
               · {songCount(current.file_count)}
             </p>
             <div className="actions">
-              <a href={`#/search?${query({ q: current.title })}`}>
+              <a href={musicSearchLink({ scope: "album", term: current.title })}>
                 Find this album in Music catalog
               </a>
               <a href={libraryLink(location, { view: "folders", folder: current.folder })}>
@@ -448,30 +532,16 @@ export function LibraryBrowser({
           <h1>{title}</h1>
           <div className="actions">
             {artistName && (
-              <a href={`#/search?${query({ q: artistName })}`}>Find this artist in Music catalog</a>
+              <a href={musicSearchLink({ scope: "artist", term: artistName })}>
+                Find this artist in Music catalog
+              </a>
             )}
             {refresh}
           </div>
         </header>
       )}
-      <Alert error={failed} />
-      {Boolean(failed) && (
-        <p className="warning">
-          Retained responses are older saved evidence. Reload before using them as current
-          information.
-        </p>
-      )}
-      {coverage.data && <ScanStatus coverage={coverage.data} />}
-      {entry ? (
-        <HeaderCard title="File details">
-          <LibraryFileDetails
-            key={`${location}:${entry}`}
-            location={location}
-            entry={entry}
-            revision={revision}
-          />
-        </HeaderCard>
-      ) : album ? (
+      {notices}
+      {album ? (
         current && (
           <HeaderCard title="Songs">
             <FilePage

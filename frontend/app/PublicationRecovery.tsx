@@ -7,7 +7,7 @@ import type { ResumePublication } from "../src/generated/ResumePublication";
 import type { RecoveryEntry } from "../src/generated/RecoveryEntry";
 import { request, type LocalStatus } from "./api";
 import { useResource, type useCommand } from "./hooks";
-import { Alert, Button } from "./components/ui";
+import { Alert, Button, SavedError } from "./components/ui";
 
 export function retainedPublicationRun(
   job: JobSummary,
@@ -263,7 +263,7 @@ function RestoreDestination({
         <strong>
           {destination.kind} · {destination.root} · {replacement.original_folder}
         </strong>
-        {status?.last_error && <p className="warning">{status.last_error}</p>}
+        <SavedError message={status?.last_error} />
         {status?.question_id && (
           <p>
             <a href={`#/inbox/${status.question_id}`}>Open restore recovery question</a>

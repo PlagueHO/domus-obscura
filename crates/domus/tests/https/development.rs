@@ -15,6 +15,117 @@ pub(super) fn self_signed() -> TestResult<Certificates> {
 }
 
 #[tokio::test]
+async fn music_search_setting_defaults_on_and_respects_read_only_and_versions() -> TestResult {
+    let directory = private::tempdir()?;
+    let database = directory.path().join("state.db");
+    let origin = "https://localhost:8443";
+    let api = Api::development(origin, Store::open(&database)?)?;
+    let router = api.router();
+    let request = |method: &str, body: Option<serde_json::Value>| -> TestResult<_> {
+        let mut request = Request::builder()
+            .method(method)
+            .uri("/api/system/music-search")
+            .header(header::HOST, "localhost:8443")
+            .header(header::ORIGIN, origin)
+            .header("x-domus-csrf", "1")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(
+                body.map(|value| Body::from(value.to_string()))
+                    .unwrap_or_else(Body::empty),
+            )?;
+        request
+            .extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 12345))));
+        Ok(request)
+    };
+    let initial = router.clone().oneshot(request("GET", None)?).await?;
+    let initial = json_body(initial).await?;
+    assert_eq!(initial["enabled"], true);
+    assert_eq!(initial["host_enabled"], true);
+    assert_eq!(initial["version"], 1);
+    let change = json!({"expected_version": 1, "enabled": false});
+    let saved = router
+        .clone()
+        .oneshot(request("PUT", Some(change.clone()))?)
+        .await?;
+    assert_eq!(saved.status(), StatusCode::OK);
+    assert_eq!(json_body(saved).await?["enabled"], false);
+    let stale = router.oneshot(request("PUT", Some(change))?).await?;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+
+    let readonly = Api::development(origin, Store::open(&database)?)?
+        .with_system_settings_read_only(true)?
+        .router();
+    let blocked = readonly
+        .oneshot(request(
+            "PUT",
+            Some(json!({"expected_version": 2, "enabled": true})),
+        )?)
+        .await?;
+    assert_eq!(blocked.status(), StatusCode::FORBIDDEN);
+    assert!(!Store::open(&database)?.music_search_settings()?.enabled);
+
+    let restricted = Api::development_with_services(
+        origin,
+        Store::open(&database)?,
+        domus::application::services::ServiceConfiguration {
+            discovery: Vec::new(),
+            metadata: Vec::new(),
+            ..Default::default()
+        },
+    )?
+    .router();
+    let unavailable = restricted.clone().oneshot(request("GET", None)?).await?;
+    assert_eq!(json_body(unavailable).await?["host_enabled"], false);
+    let blocked = restricted
+        .oneshot(request(
+            "PUT",
+            Some(json!({"expected_version": 2, "enabled": true})),
+        )?)
+        .await?;
+    assert_eq!(blocked.status(), StatusCode::CONFLICT);
+    assert!(!Store::open(&database)?.music_search_settings()?.enabled);
+
+    for discovery_enabled in [true, false] {
+        let discovery = if discovery_enabled {
+            vec!["musicbrainz".into()]
+        } else {
+            vec![]
+        };
+        let metadata = if discovery_enabled {
+            vec![]
+        } else {
+            vec!["musicbrainz".into()]
+        };
+        let partial = Api::development_with_services(
+            origin,
+            Store::open(&database)?,
+            domus::application::services::ServiceConfiguration {
+                discovery,
+                metadata,
+                ..Default::default()
+            },
+        )?
+        .router();
+        let response = partial.clone().oneshot(request("GET", None)?).await?;
+        let state = json_body(response).await?;
+        assert_eq!(state["host_enabled"], true);
+        assert_eq!(state["discovery_enabled"], discovery_enabled);
+        let response = partial
+            .oneshot(request(
+                "PUT",
+                Some(json!({"expected_version": state["version"], "enabled": true})),
+            )?)
+            .await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        let state = json_body(response).await?;
+        assert_eq!(state["enabled"], true);
+        assert_eq!(state["discovery_enabled"], discovery_enabled);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn disabled_provider_roles_stop_api_queries_and_plan_batches_before_effects() -> TestResult {
     use domus::application::services::ServiceConfiguration;
     let state = private::tempdir()?;

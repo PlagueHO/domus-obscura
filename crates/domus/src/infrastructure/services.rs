@@ -6,7 +6,7 @@ use crate::application::services::{
     EntityRef, MetadataTrack, ReleaseMetadata, ServiceConfiguration,
 };
 use crate::domain::credit_text;
-use crate::infrastructure::catalog::{CatalogQuery, CatalogResult, MusicBrainzClient};
+use crate::infrastructure::catalog::{BUSY, CatalogQuery, CatalogResult, MusicBrainzClient};
 use crate::infrastructure::store::{Store, StoreOpenMode, StoreSource};
 use crate::{Error, Result};
 use futures_util::future::BoxFuture;
@@ -144,6 +144,9 @@ impl ServiceStore {
     }
 }
 
+/// Sends allowed for one operation while MusicBrainz answers that it is busy.
+const BUSY_ATTEMPTS: u32 = 3;
+
 pub struct MusicBrainzService {
     database: ServiceStore,
     client: MusicBrainzClient,
@@ -185,17 +188,23 @@ impl MusicBrainzService {
         let cached = self
             .database
             .run(move |store| {
+                if !store.music_search_settings()?.enabled {
+                    return Err(Error::Conflict(
+                        "MusicBrainz is disabled in Music Search settings.".into(),
+                    ));
+                }
                 crate::application::catalog::cached_catalog(store, &cached_query, parse)
             })
             .await?;
         if let Some(cached) = cached {
             return Ok(cached);
         }
-        let slot = self
-            .slots
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| Error::ProviderSaturated)?;
+        let slot = Arc::new(
+            self.slots
+                .clone()
+                .try_acquire_owned()
+                .map_err(|_| Error::ProviderSaturated)?,
+        );
         let cancelled = Arc::new(AtomicBool::new(false));
         let _cancel = CancelPending(cancelled.clone());
         let mut wait = ProviderWait::new(cancelled.clone());
@@ -203,53 +212,71 @@ impl MusicBrainzService {
             Cached(CatalogResult<T>),
             Permit(super::store::CatalogPermit),
         }
-        let mut permit = loop {
-            wait.check()?;
-            let candidate = query.clone();
-            let admitted = self
-                .database
-                .run(move |store| {
-                    if let Some(cached) =
-                        crate::application::catalog::cached_catalog(store, &candidate, parse)?
-                    {
-                        return Ok(Admission::Cached(cached));
+        let mut busy_answers = 0;
+        loop {
+            let mut permit = loop {
+                wait.check()?;
+                let candidate = query.clone();
+                let admitted = self
+                    .database
+                    .run(move |store| {
+                        if !store.music_search_settings()?.enabled {
+                            return Err(Error::Conflict(
+                                "MusicBrainz is disabled in Music Search settings.".into(),
+                            ));
+                        }
+                        if let Some(cached) =
+                            crate::application::catalog::cached_catalog(store, &candidate, parse)?
+                        {
+                            return Ok(Admission::Cached(cached));
+                        }
+                        store.claim_catalog_request().map(Admission::Permit)
+                    })
+                    .await;
+                match admitted {
+                    Ok(Admission::Cached(cached)) => return Ok(cached),
+                    Ok(Admission::Permit(permit)) => break permit,
+                    Err(Error::Catalog { .. }) => {
+                        wait.pause(self.database.run(|store| store.catalog_status()).await?)
+                            .await?;
                     }
-                    store.claim_catalog_request().map(Admission::Permit)
-                })
-                .await;
-            match admitted {
-                Ok(Admission::Cached(cached)) => return Ok(cached),
-                Ok(Admission::Permit(permit)) => break permit,
-                Err(Error::Catalog { .. }) => {
-                    wait.pause(self.database.run(|store| store.catalog_status()).await?)
-                        .await?;
+                    Err(error) => return Err(error),
                 }
-                Err(error) => return Err(error),
+            };
+            wait.reserve_start();
+            permit.cancel_before_start(cancelled.clone());
+            let database = self.database.clone();
+            let client = self.client.clone();
+            let slot = slot.clone();
+            let request = query.clone();
+            // A dropped browser future cannot abandon a started response or its
+            // durable backoff. Cancellation is checked immediately before send.
+            let result = tokio::spawn(async move {
+                let _slot = slot;
+                let outcome = client.execute(&request, &mut permit).await;
+                let result = database
+                    .complete(move |store| {
+                        crate::application::catalog::complete_catalog(
+                            store, request, permit, outcome, parse,
+                        )
+                    })
+                    .await;
+                if let Err(error) = &result {
+                    eprintln!("provider operation failed: {error}");
+                }
+                result
+            })
+            .await
+            .map_err(|_| Error::Internal("provider operation task failed"))?;
+            match result {
+                Err(Error::Catalog { reason, .. })
+                    if reason == BUSY && busy_answers + 1 < BUSY_ATTEMPTS =>
+                {
+                    busy_answers += 1;
+                }
+                result => return result,
             }
-        };
-        wait.reserve_start();
-        permit.cancel_before_start(cancelled);
-        let database = self.database.clone();
-        let client = self.client.clone();
-        // A dropped browser future cannot abandon a started response or its
-        // durable backoff. Cancellation is checked immediately before send.
-        tokio::spawn(async move {
-            let _slot = slot;
-            let outcome = client.execute(&query, &mut permit).await;
-            let result = database
-                .complete(move |store| {
-                    crate::application::catalog::complete_catalog(
-                        store, query, permit, outcome, parse,
-                    )
-                })
-                .await;
-            if let Err(error) = &result {
-                eprintln!("provider operation failed: {error}");
-            }
-            result
-        })
-        .await
-        .map_err(|_| Error::Internal("provider operation task failed"))?
+        }
     }
 }
 
@@ -866,6 +893,45 @@ impl crate::application::services::acquisition::AcquisitionProvider for Soulseek
 mod provider_wait_tests {
     use super::*;
     use crate::infrastructure::store::{CatalogProviderState, CatalogStatus};
+
+    #[tokio::test]
+    async fn disabled_music_search_blocks_discovery_and_metadata_before_provider_work() -> Result<()>
+    {
+        let root = crate::infrastructure::permissions::private_test_directory()?;
+        let mut store = Store::open(&root.path().join("state.db"))?;
+        assert!(store.music_search_settings()?.enabled);
+        store.save_music_search_settings(1, false)?;
+        assert!(matches!(
+            store.save_music_search_settings(1, true),
+            Err(Error::Conflict(_))
+        ));
+        let host = ServiceHost::new(store, Default::default())?;
+        let artists = host
+            .musicbrainz
+            .query(
+                CatalogQuery::artists("Fixture", 0, 5)?,
+                CatalogQuery::parse_artists,
+            )
+            .await;
+        assert!(matches!(artists, Err(Error::Conflict(_))));
+        let release = host
+            .musicbrainz
+            .query(
+                CatalogQuery::release("20000000-0000-4000-8000-000000000001")?,
+                CatalogQuery::parse_release,
+            )
+            .await;
+        assert!(matches!(release, Err(Error::Conflict(_))));
+        assert_eq!(
+            host.musicbrainz
+                .database
+                .run(|store| store.catalog_status())
+                .await?
+                .failures,
+            0
+        );
+        Ok(())
+    }
 
     fn status(state: CatalogProviderState, seconds: Option<u32>) -> CatalogStatus {
         CatalogStatus {

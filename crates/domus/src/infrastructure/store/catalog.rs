@@ -121,6 +121,22 @@ pub struct CatalogStatus {
     pub failures: u32,
 }
 
+enum RequestCompletion {
+    Success,
+    Failure,
+    SharedOverload,
+}
+
+impl From<bool> for RequestCompletion {
+    fn from(successful: bool) -> Self {
+        if successful {
+            Self::Success
+        } else {
+            Self::Failure
+        }
+    }
+}
+
 impl Store {
     pub fn catalog_status(&self) -> Result<CatalogStatus> {
         let (owned, _lock) = match self.lock_catalog_request() {
@@ -360,7 +376,7 @@ impl Store {
         self.finish_catalog_request(
             permit,
             retry_after_seconds,
-            success.is_some(),
+            success.is_some().into(),
             success.map(|(query, body)| (query.source(), body)),
             None,
         )
@@ -372,7 +388,21 @@ impl Store {
         retry_after_seconds: u32,
         successful: bool,
     ) -> Result<CatalogCompletion> {
-        self.finish_catalog_request(permit, retry_after_seconds, successful, None, None)
+        self.finish_catalog_request(permit, retry_after_seconds, successful.into(), None, None)
+    }
+
+    pub(crate) fn complete_overloaded_catalog_request(
+        &mut self,
+        permit: CatalogPermit,
+        retry_after_seconds: u32,
+    ) -> Result<CatalogCompletion> {
+        self.finish_catalog_request(
+            permit,
+            retry_after_seconds,
+            RequestCompletion::SharedOverload,
+            None,
+            None,
+        )
     }
 
     pub(crate) fn complete_caa_request(
@@ -387,7 +417,7 @@ impl Store {
         self.finish_catalog_request(
             permit,
             retry_after_seconds,
-            true,
+            RequestCompletion::Success,
             None,
             Some((request, fetched)),
         )
@@ -397,7 +427,7 @@ impl Store {
         &mut self,
         permit: CatalogPermit,
         retry_after_seconds: u32,
-        successful: bool,
+        outcome: RequestCompletion,
         success: Option<(&str, &[u8])>,
         caa: Option<(
             &crate::infrastructure::caa::CaaRequest,
@@ -409,7 +439,7 @@ impl Store {
                 "catalog permit belongs to another database".into(),
             ));
         }
-        if successful && !permit.started {
+        if !matches!(outcome, RequestCompletion::Failure) && !permit.started {
             return Err(Error::Conflict(
                 "catalog response has no started network request".into(),
             ));
@@ -430,13 +460,13 @@ impl Store {
         let retry_after_seconds = retry_after_seconds
             .max(saved)
             .max(permit.observed_retry_after);
-        let (cooldown, failures) = if successful {
-            (retry_after_seconds.max(1), 0)
-        } else {
-            (
+        let (cooldown, failures) = match outcome {
+            RequestCompletion::Success => (retry_after_seconds.max(1), 0),
+            RequestCompletion::SharedOverload => (retry_after_seconds.max(1), failures),
+            RequestCompletion::Failure => (
                 retry_after_seconds.max((5u32 << failures.min(6)).min(300)),
                 (failures + 1).min(10),
-            )
+            ),
         };
         transaction.execute(
             "UPDATE catalog_gate SET lease_until_ms = 0, next_request_ms = ?1, failures = ?2, delay_seconds=?3 WHERE id = 1",
@@ -810,6 +840,13 @@ mod tests {
         let complete = store.complete_uncached_catalog_request(grant, 900, false)?;
         assert_eq!(complete.retry_after_seconds, 900);
         assert_eq!(store.catalog_status()?.failures, 1);
+        let grant = permit(&mut store)?;
+        let overloaded = store.complete_overloaded_catalog_request(grant, 2)?;
+        assert_eq!(overloaded.retry_after_seconds, 2);
+        assert_eq!(store.catalog_status()?.failures, 1);
+        let grant = permit(&mut store)?;
+        let next_failure = store.complete_uncached_catalog_request(grant, 0, false)?;
+        assert_eq!(next_failure.retry_after_seconds, 10);
         let count: i64 =
             store
                 .connection
@@ -990,5 +1027,51 @@ mod tests {
         let permit = store.claim_catalog_request()?;
         store.complete_catalog_request(permit, 0, None)?;
         Ok(())
+    }
+}
+#[derive(Debug, Clone)]
+pub struct MusicSearchSettings {
+    pub version: i64,
+    pub enabled: bool,
+}
+
+impl super::Store {
+    pub fn music_search_settings(&self) -> crate::Result<MusicSearchSettings> {
+        Ok(self.connection.query_row(
+            "SELECT version, enabled FROM music_search_settings ORDER BY version DESC LIMIT 1",
+            [],
+            |row| {
+                Ok(MusicSearchSettings {
+                    version: row.get(0)?,
+                    enabled: row.get(1)?,
+                })
+            },
+        )?)
+    }
+
+    pub fn save_music_search_settings(
+        &mut self,
+        expected_version: i64,
+        enabled: bool,
+    ) -> crate::Result<MusicSearchSettings> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let version: i64 = transaction.query_row(
+            "SELECT MAX(version) FROM music_search_settings",
+            [],
+            |row| row.get(0),
+        )?;
+        if expected_version != version {
+            return Err(crate::Error::Conflict(
+                "Music search settings changed. Refresh before saving.".into(),
+            ));
+        }
+        transaction.execute(
+            "INSERT INTO music_search_settings(version, enabled) VALUES (?1, ?2)",
+            rusqlite::params![version + 1, enabled],
+        )?;
+        transaction.commit()?;
+        self.music_search_settings()
     }
 }
