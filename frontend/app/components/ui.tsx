@@ -702,7 +702,8 @@ export function QueueCapacity({
   active?: number;
 }) {
   const safeTotal = Math.max(0, total);
-  const safeUsed = Math.min(Math.max(0, used), safeTotal);
+  // A lowered limit can leave more work queued than it allows. Show the real count.
+  const safeUsed = Math.max(0, used);
   return (
     <div data-slot="queue-capacity" className="queue-capacity" role="group" aria-label={label}>
       <div className="queue-capacity-value">
@@ -715,7 +716,7 @@ export function QueueCapacity({
         className="queue-capacity-meter"
         min={0}
         max={safeTotal || 1}
-        value={safeUsed}
+        value={Math.min(safeUsed, safeTotal)}
         aria-label={`${label}: ${safeUsed} of ${safeTotal} queue places used`}
       >
         {safeUsed} of {safeTotal}

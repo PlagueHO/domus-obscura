@@ -34,6 +34,11 @@ describe("production components", () => {
       'aria-label="Background task queue example: 12 of 64 queue places used"',
     );
   });
+  it("keeps the real queued count when the limit was lowered", () => {
+    const markup = renderToStaticMarkup(<QueueCapacity label="Queue" used={12} total={8} />);
+    expect(markup).toContain('aria-label="Queue: 12 of 8 queue places used"');
+    expect(markup).toContain('value="8"');
+  });
   it("keeps active ownership, saturation and unknown timing separate from empty results", () => {
     for (const state of ["active", "saturated"] as const) {
       const markup = renderToStaticMarkup(

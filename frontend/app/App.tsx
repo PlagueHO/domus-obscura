@@ -849,6 +849,7 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
         locations={locations}
         readOnly={setup.data?.settingsPolicy.read_only === true}
         unavailable={Boolean(setup.error)}
+        reloading={setup.loading}
         worker={local.error ? undefined : (local.data?.worker ?? undefined)}
         onChanged={setup.refresh}
       />

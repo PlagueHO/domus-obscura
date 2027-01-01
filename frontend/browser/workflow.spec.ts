@@ -529,6 +529,9 @@ test("library folder settings keep manual primary-led scans and backup checks av
   await expect(refreshStatus).toHaveAttribute("aria-busy", "true");
   await expect(page.getByText("Scans locked by operator policy")).toHaveCount(0);
   await expect(scan).toBeEnabled();
+  // The button stays busy for as long as the library reload takes, past its minimum spin.
+  await page.waitForTimeout(800);
+  await expect(refreshStatus).toHaveAttribute("aria-busy", "true");
   release();
   await expect(refreshStatus).toBeEnabled();
   await page.unroute("**/api/locations?limit=100");
@@ -573,17 +576,20 @@ test("library folder settings keep manual primary-led scans and backup checks av
     };
     await route.fulfill({ response, json: { ...(await response.json()), worker } });
   });
+  // The failed scan sits behind a full first page of other downloads.
+  const task = (id: number, operation: string, state: string) => ({
+    id,
+    operation: { operation, location_id: folders[0].id },
+    state,
+    last_error: null,
+    configuration_binding: "fixture",
+  });
   await page.route("**/api/worker/requests?*", (route) =>
     route.fulfill({
-      json: [
-        {
-          id: 1,
-          operation: { operation: "scan_library", location_id: folders[0].id },
-          state: "failed",
-          last_error: "The folder is offline.",
-          configuration_binding: "fixture",
-        },
-      ],
+      json:
+        new URL(route.request().url()).searchParams.get("after") === "0"
+          ? Array.from({ length: 200 }, (_, index) => task(index + 1, "download", "queued"))
+          : [task(201, "scan_library", "failed")],
     }),
   );
   await page.route("**/library/comparison?*", async (route) => {

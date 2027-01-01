@@ -32,6 +32,7 @@ export function LibraryMaintenance({
   locations,
   readOnly,
   unavailable,
+  reloading,
   worker,
   onChanged,
 }: {
@@ -39,6 +40,7 @@ export function LibraryMaintenance({
   readOnly: boolean;
   /** The last settings reload failed, so commands wait without claiming a policy lock. */
   unavailable: boolean;
+  reloading: boolean;
   worker: WorkerStatus | undefined;
   onChanged: () => void;
 }) {
@@ -48,17 +50,30 @@ export function LibraryMaintenance({
     15000,
   );
   const tasks = useResource(
-    (signal) =>
-      worker
-        ? request<WorkerRequest[]>("/api/worker/requests?unfinished_only=true&after=0&limit=200", {
-            signal,
-          })
-        : Promise.resolve(undefined),
+    async (signal) => {
+      if (!worker) return undefined;
+      // A failed scan can sit behind a full page of newer or older downloads.
+      const items: WorkerRequest[] = [];
+      let page: WorkerRequest[];
+      do {
+        page = await request<WorkerRequest[]>(
+          `/api/worker/requests?unfinished_only=true&after=${items.at(-1)?.id ?? 0}&limit=200`,
+          { signal },
+        );
+        items.push(...page);
+      } while (page.length === 200);
+      return items;
+    },
     `library-scan-tasks:${Boolean(worker)}`,
     5000,
   );
   const command = useCommand();
   const [submitted, setSubmitted] = useState(false);
+  // Only a reload that the user asked for spins the button, not the polls during a scan.
+  const [refreshing, setRefreshing] = useState(false);
+  useEffect(() => {
+    if (!reloading) setRefreshing(false);
+  }, [reloading]);
   const primary = locations.find((location) => location.kind === "main");
   // Each library keeps its own result so one failure does not hide the others.
   const coverage = useResource(
@@ -142,9 +157,12 @@ export function LibraryMaintenance({
               </HeaderIconAction>
               <HeaderIconAction
                 label="Refresh scan status"
-                busy={policy.loading || coverage.loading || tasks.loading}
+                busy={
+                  (refreshing && reloading) || policy.loading || coverage.loading || tasks.loading
+                }
                 disabled={command.busy}
                 onClick={() => {
+                  setRefreshing(true);
                   onChanged();
                   policy.refresh();
                   coverage.refresh();
@@ -201,7 +219,7 @@ export function LibraryMaintenance({
 function ScanEvidence({ coverage }: { coverage: LibraryCoverage }) {
   return (
     <>
-      <SettingsRow label="Last complete scan">{date(coverage.observed_at, "Not yet")}</SettingsRow>
+      <SettingsRow label="Last scan">{date(coverage.observed_at, "Not yet")}</SettingsRow>
       <SettingsRow label="Files checked">{coverage.metadata_files}</SettingsRow>
       <SettingsRow label="Files with tag problems">{coverage.metadata_issues}</SettingsRow>
       <SettingsRow label="Files not yet read">{coverage.unobserved_files}</SettingsRow>
