@@ -33,6 +33,7 @@ import {
   Notice,
   Pager,
   ProviderWaiting,
+  QueueCapacity,
   SavedError,
   SettingsRow,
   SettingsSaveButton,
@@ -396,6 +397,7 @@ function ComponentLibrary() {
           <StatTile label="Albums" value="1,284" />
           <StatTile label="Tracks" value="14,902" />
         </div>
+        <QueueCapacity label="Worker queue example" used={12} total={64} active={3} />
       </Card>
       <HeaderCard title="Album cards">
         <p>Sleeve is the Library default. Each look has three sizes.</p>
@@ -840,15 +842,15 @@ function ConnectedApp({ identity }: { identity: SessionIdentity }) {
       <Card title="Opening System Settings">Required setup opens inside System Settings.</Card>
     );
   } else if (route === "/diagnostics") {
-    page = <DiagnosticsPage />;
+    page = <DiagnosticsPage locations={locations} />;
   } else if (route === "/library-scans") {
     page = (
       <LibraryMaintenance
         locations={locations}
-        readOnly={
-          (setup.data?.settingsPolicy.read_only ?? true) || setup.loading || Boolean(setup.error)
-        }
-        worker={local.error || local.loading ? undefined : (local.data?.worker ?? undefined)}
+        readOnly={setup.data?.settingsPolicy.read_only === true}
+        unavailable={Boolean(setup.error)}
+        reloading={setup.loading}
+        worker={local.error ? undefined : (local.data?.worker ?? undefined)}
         onChanged={setup.refresh}
       />
     );

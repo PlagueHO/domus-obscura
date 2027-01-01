@@ -1,7 +1,10 @@
 import {
   createContext,
   useContext,
+  useEffect,
   useId,
+  useRef,
+  useState,
   useSyncExternalStore,
   type ButtonHTMLAttributes,
   type ComponentPropsWithRef,
@@ -18,6 +21,71 @@ import {
 import { useErrorNotice, type NoticeTone } from "../notices";
 import { FocusArt, Icon } from "./Media";
 import type { CatalogStatus } from "../../src/generated/CatalogStatus";
+
+/** Details that open on hover, focus or tap. Content stays mounted so it keeps its state. */
+export function HoverPanel({
+  trigger,
+  label,
+  children,
+}: {
+  trigger: ReactNode;
+  label: string;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const wrapper = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const id = useId();
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (wrapper.current?.contains(document.activeElement)) button.current?.focus();
+      setOpen(false);
+    };
+    const onPointer = (event: PointerEvent) => {
+      if (!wrapper.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("pointerdown", onPointer);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("pointerdown", onPointer);
+    };
+  }, [open]);
+  return (
+    <div
+      ref={wrapper}
+      className="hover-panel"
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => {
+        const focused = document.activeElement;
+        if (!wrapper.current?.contains(focused) || !focused?.matches(":focus-visible"))
+          setOpen(false);
+      }}
+      onBlur={(event) => {
+        // A tap on the panel text blurs with no target. The pointer listener handles outside taps.
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget))
+          setOpen(false);
+      }}
+    >
+      <button
+        ref={button}
+        type="button"
+        className="hover-panel-trigger"
+        aria-expanded={open}
+        aria-controls={id}
+        onFocus={() => setOpen(true)}
+        onClick={() => setOpen(true)}
+      >
+        {trigger}
+      </button>
+      <div id={id} className="hover-panel-content" role="group" aria-label={label} hidden={!open}>
+        {children}
+      </div>
+    </div>
+  );
+}
 
 export function providerWaitText(status?: CatalogStatus): string {
   if (!status)
@@ -132,17 +200,7 @@ export function SettingsSaveButton({
           : props["aria-describedby"]
       }
       width={width}
-      icon={
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          aria-hidden="true"
-        >
-          <path d="M4 3h13l4 4v14H3V3h1Zm3 0v6h10V3M7 21v-8h10v8" />
-        </svg>
-      }
+      icon={<Icon name="save" />}
     />
   );
   return target ? (
@@ -183,14 +241,32 @@ export function DialogFooter({ children }: { children: ReactNode }) {
   return <footer className="dialog-footer">{children}</footer>;
 }
 
+// Very fast work still shows long enough to be seen.
+function useVisibleBusy(busy: boolean) {
+  const [held, setHeld] = useState(false);
+  const since = useRef(0);
+  useEffect(() => {
+    if (busy) {
+      since.current = Date.now();
+      setHeld(true);
+      return;
+    }
+    const timer = setTimeout(() => setHeld(false), since.current + 600 - Date.now());
+    return () => clearTimeout(timer);
+  }, [busy]);
+  return busy || held;
+}
+
 export function HeaderIconAction({
   label,
   children,
+  busy,
   ...action
 }: { label: string; children: ReactNode } & (
-  | { href: string; onClick?: never; disabled?: never }
-  | { href?: never; onClick: () => void; disabled?: boolean }
+  | { href: string; onClick?: never; disabled?: never; busy?: never }
+  | { href?: never; onClick: () => void; disabled?: boolean; busy?: boolean }
 )) {
+  const working = useVisibleBusy(Boolean(busy));
   const attributes = {
     className: "icon-button header-icon-action",
     "aria-label": label,
@@ -201,9 +277,22 @@ export function HeaderIconAction({
       {children}
     </a>
   ) : (
-    <button {...attributes} type="button" onClick={action.onClick} disabled={action.disabled}>
-      {children}
-    </button>
+    <>
+      <button
+        {...attributes}
+        type="button"
+        onClick={action.onClick}
+        disabled={action.disabled || working}
+        aria-busy={working || undefined}
+      >
+        {working ? <span className="button-spinner" aria-hidden="true" /> : children}
+      </button>
+      {busy !== undefined && (
+        <span className="visually-hidden" role="status">
+          {working ? `${label}: in progress` : ""}
+        </span>
+      )}
+    </>
   );
 }
 
@@ -597,6 +686,46 @@ export function StatTile({ label, value }: { label: string; value: ReactNode }) 
     <div data-slot="stat-tile" className="stat-tile">
       <span className="stat-value">{value}</span>
       <span className="muted">{label}</span>
+    </div>
+  );
+}
+
+export function QueueCapacity({
+  label,
+  used,
+  total,
+  active,
+}: {
+  label: string;
+  used: number;
+  total: number;
+  active?: number;
+}) {
+  const safeTotal = Math.max(0, total);
+  // A lowered limit can leave more work queued than it allows. Show the real count.
+  const safeUsed = Math.max(0, used);
+  return (
+    <div data-slot="queue-capacity" className="queue-capacity" role="group" aria-label={label}>
+      <div className="queue-capacity-value">
+        <strong>
+          {safeUsed} of {safeTotal}
+        </strong>
+        <span className="muted">queue places used</span>
+      </div>
+      <meter
+        className="queue-capacity-meter"
+        min={0}
+        max={safeTotal || 1}
+        value={Math.min(safeUsed, safeTotal)}
+        aria-label={`${label}: ${safeUsed} of ${safeTotal} queue places used`}
+      >
+        {safeUsed} of {safeTotal}
+      </meter>
+      {active !== undefined && (
+        <span className="muted">
+          {active} {active === 1 ? "operation" : "operations"} active
+        </span>
+      )}
     </div>
   );
 }

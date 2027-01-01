@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../api";
-import { Alert, Button, Cover, providerWaitText } from "./ui";
+import { Alert, Button, Cover, HeaderIconAction, QueueCapacity, providerWaitText } from "./ui";
 import { ArtworkReview } from "../ArtworkReview";
 import { OutputPreview } from "../../src/OutputPreview";
 import type { ArtworkCandidate } from "../../src/generated/ArtworkCandidate";
@@ -9,6 +9,36 @@ import type { SourceCandidate } from "../../src/generated/SourceCandidate";
 import { SourceReview } from "../SourceReview";
 
 describe("production components", () => {
+  it("disables a busy header icon button and replaces its icon with a spinner", () => {
+    const markup = renderToStaticMarkup(
+      <HeaderIconAction label="Refresh" busy onClick={() => {}}>
+        <svg />
+      </HeaderIconAction>,
+    );
+    expect(markup).toContain('disabled=""');
+    expect(markup).toContain('aria-busy="true"');
+    expect(markup).toContain("button-spinner");
+    expect(markup).toContain("Refresh: in progress");
+    expect(markup).not.toContain("<svg");
+  });
+
+  it("shows worker queue capacity in text and in an accessible visual meter", () => {
+    const markup = renderToStaticMarkup(
+      <QueueCapacity label="Background task queue example" used={12} total={64} active={3} />,
+    );
+    expect(markup).toContain("12 of 64");
+    expect(markup).toContain("queue places used");
+    expect(markup).toContain("3 operations active");
+    expect(markup).toContain("<meter");
+    expect(markup).toContain(
+      'aria-label="Background task queue example: 12 of 64 queue places used"',
+    );
+  });
+  it("keeps the real queued count when the limit was lowered", () => {
+    const markup = renderToStaticMarkup(<QueueCapacity label="Queue" used={12} total={8} />);
+    expect(markup).toContain('aria-label="Queue: 12 of 8 queue places used"');
+    expect(markup).toContain('value="8"');
+  });
   it("keeps active ownership, saturation and unknown timing separate from empty results", () => {
     for (const state of ["active", "saturated"] as const) {
       const markup = renderToStaticMarkup(

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { Location } from "../src/generated/Location";
 import type { LibrarySetup } from "../src/generated/LibrarySetup";
 import type { RegisterSelectedLibraryFolder } from "../src/generated/RegisterSelectedLibraryFolder";
@@ -10,12 +10,15 @@ import {
   Button,
   CompactTable,
   Empty,
+  HoverPanel,
+  IconBadge,
   SavedError,
   SettingsRow,
   StatusBadge,
   type Status,
+  type Tone,
 } from "./components/ui";
-import { Icon } from "./components/Media";
+import { Icon, type IconName } from "./components/Media";
 
 export function needsLibrarySetup(setup: LibrarySetup): boolean {
   return setup.primary_id === null || !setup.output_configured;
@@ -85,62 +88,87 @@ function coverageLabel(location: Location): string {
   }
 }
 
-export function LibraryFolderList({ locations }: { locations: Location[] }) {
+function scanIcon(location: Location): { label: string; tone: Tone; icon: IconName } {
+  const automatic = location.automatic_scan;
+  if (!location.native_identity)
+    return { label: "Setup required", tone: "warning", icon: "warning" };
+  if (location.coverage === "scanning") return { label: "Scanning", tone: "info", icon: "scan" };
+  if (
+    location.coverage === "incomplete" ||
+    location.last_error ||
+    automatic?.last_error ||
+    ["failed", "interrupted"].includes(automatic?.state ?? "")
+  )
+    return { label: "Needs attention", tone: "warning", icon: "warning" };
+  return location.coverage === "complete"
+    ? { label: "Scanned", tone: "success", icon: "check" }
+    : { label: "Not scanned", tone: "neutral", icon: "clock" };
+}
+
+export function LibraryFolderList({
+  locations,
+  details,
+}: {
+  locations: Location[];
+  details?: (location: Location) => ReactNode;
+}) {
+  const primaryFirst = [...locations].sort(
+    (a, b) => Number(b.kind === "main") - Number(a.kind === "main"),
+  );
   return (
-    <div className="library-folder-list">
-      {locations.map((location) => (
-        <article className="library-folder" key={location.id}>
-          <span className="library-folder-icon" aria-hidden="true">
-            <Icon name="folder" />
-          </span>
-          <div className="library-folder-main">
-            <h3>{libraryRole(location)}</h3>
-            <p className="library-folder-path" title={location.root}>
-              {libraryFolder(location)}
-            </p>
-            <p className="muted">
-              {location.scan_only
-                ? "Scan only. Domus never changes files here."
-                : location.kind === "main"
-                  ? "New albums are added here."
-                  : "Checked against the primary during scans."}
-            </p>
-            <SavedError message={location.last_error} />
-            {location.automatic_scan && (
-              <div className="library-scan-detail">
-                <p>
-                  Automatic scan:{" "}
-                  {location.automatic_scan.state === "complete" &&
-                  location.automatic_scan.last_error
-                    ? "Needs attention"
-                    : (automaticScanLabels[location.automatic_scan.state] ?? "Status unknown")}
-                </p>
-                {location.automatic_scan.last_error ? (
-                  <SavedError message={location.automatic_scan.last_error} />
-                ) : location.automatic_scan.state === "pending" ? (
-                  <p className="muted">Waiting for a worker or scan submission.</p>
-                ) : null}
-                {(["failed", "interrupted"].includes(location.automatic_scan.state) ||
-                  location.automatic_scan.last_error) && (
-                  <p className="muted">
-                    The folder remains active. Request a library scan to retry.
-                  </p>
+    <ul className="library-folder-list" aria-label="Libraries">
+      {primaryFirst.map((location) => {
+        const status = scanIcon(location);
+        const automatic = location.automatic_scan;
+        return (
+          <li className="library-folder" key={location.id}>
+            <IconBadge label={status.label} tone={status.tone}>
+              <Icon name={status.icon} />
+            </IconBadge>
+            <div className="library-folder-main">
+              <h3>{libraryRole(location)}</h3>
+              <p className="library-folder-path" title={location.root}>
+                {libraryFolder(location)}
+              </p>
+              <div className="library-folder-status muted">
+                {details ? (
+                  <HoverPanel label="Scan details" trigger={indexStatus(location)}>
+                    {details(location)}
+                  </HoverPanel>
+                ) : (
+                  <span>{indexStatus(location)}</span>
                 )}
+                {location.observed_at !== null &&
+                  ` · ${new Date(location.observed_at * 1000).toLocaleString()}`}
+                {location.scan_only && " · Scan only"}
               </div>
-            )}
-          </div>
-          <div className="library-folder-status">
-            {!location.native_identity && <Badge tone="warning">Setup required</Badge>}
-            <StatusBadge status={coverageStatus(location)}>{coverageLabel(location)}</StatusBadge>
-            <span className="muted">
-              {indexStatus(location)}
-              {location.observed_at !== null &&
-                ` · ${new Date(location.observed_at * 1000).toLocaleString()}`}
-            </span>
-          </div>
-        </article>
-      ))}
-    </div>
+              <SavedError message={location.last_error} />
+              {automatic && (automatic.state !== "complete" || automatic.last_error) && (
+                <>
+                  <p>
+                    Automatic scan:{" "}
+                    {automatic.state === "complete"
+                      ? "Needs attention"
+                      : (automaticScanLabels[automatic.state] ?? "Status unknown")}
+                  </p>
+                  {automatic.last_error ? (
+                    <SavedError message={automatic.last_error} />
+                  ) : automatic.state === "pending" ? (
+                    <p className="muted">Waiting for a worker or scan submission.</p>
+                  ) : null}
+                  {(["failed", "interrupted"].includes(automatic.state) ||
+                    automatic.last_error) && (
+                    <p className="muted">
+                      The folder remains active. Request a library scan to retry.
+                    </p>
+                  )}
+                </>
+              )}
+            </div>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 

@@ -40,6 +40,7 @@ export type IconName =
   | "warning"
   | "clock"
   | "plus"
+  | "save"
   | "disc";
 
 export function Icon({ name }: { name: IconName }) {
@@ -70,6 +71,7 @@ export function Icon({ name }: { name: IconName }) {
     "folder-up":
       "M12 10v6m-3-3 3-3 3 3M20 20H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h4l2 3h10a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2Z",
     plus: "M12 5v14M5 12h14",
+    save: "M4 3h13l4 4v14H3V3h1Zm3 0v6h10V3M7 21v-8h10v8",
     edit: "m16 3 5 5L8 21H3v-5L16 3Zm-3 3 5 5",
     eye: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Zm13 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
     warning: "m12 3 10 18H2L12 3Zm0 6v5m0 3v1",

@@ -3,7 +3,17 @@ import type { WorkerStatus } from "../src/generated/WorkerStatus";
 import type { WorkerRequest } from "../src/generated/WorkerRequest";
 import { request } from "./api";
 import { useCommand, useResource } from "./hooks";
-import { Alert, Button, SavedError } from "./components/ui";
+import {
+  Alert,
+  Button,
+  EmptyState,
+  HeaderCard,
+  LoadingState,
+  QueueCapacity,
+  SavedError,
+  SettingsRow,
+  Subcard,
+} from "./components/ui";
 
 export function WorkerRequests({ status, job }: { status: WorkerStatus; job?: number }) {
   const [pages, setPages] = useState([0]);
@@ -19,33 +29,43 @@ export function WorkerRequests({ status, job }: { status: WorkerStatus; job?: nu
     2000,
   );
   return (
-    <section className="review-section" aria-label="Production worker requests">
-      <h2>Production worker</h2>
-      <p>Unfinished requests</p>
-      <p role="status">
+    <HeaderCard title="Background tasks" region>
+      <QueueCapacity
+        label="Background task queue"
+        used={status.unfinished}
+        total={status.capacity}
+        active={status.active}
+      />
+      <SettingsRow label="Worker status">
         {status.stopping
           ? "Worker stopping; active work is draining."
           : status.online
             ? "Worker online."
-            : "Worker offline; accepted requests stay queued."}{" "}
-        {status.unfinished} of {status.capacity} queue places used. {status.active} operations
-        active.
-      </p>
+            : "Worker offline; accepted requests stay queued."}
+      </SettingsRow>
       <details>
         <summary>Active worker configuration</summary>
-        <p>{status.active_revision ?? "No worker has started."}</p>
-        <p>Saving configuration or reloading the API does not restart the worker.</p>
+        <SettingsRow label="Revision">
+          {status.active_revision ?? "No worker has started"}
+        </SettingsRow>
+        <p className="muted">
+          Saving configuration or reloading the API does not restart the worker.
+        </p>
       </details>
       <Alert error={requests.error || command.error} />
+      {requests.loading && <LoadingState label="Reading unfinished worker requests…" />}
       {Boolean(requests.error) && (
         <p className="warning">
           Request data is stale because refresh failed. Commands are disabled.
         </p>
       )}
+      {requests.data && !requests.loading && !requests.error && requests.data.length === 0 && (
+        <EmptyState title="No unfinished requests">Nothing is waiting to run.</EmptyState>
+      )}
       {requests.data?.map((item) => (
-        <div key={item.id}>
+        <Subcard key={item.id} title={`Request ${item.id}`}>
           <p>
-            Request {item.id}: {item.operation.operation} · {item.state}
+            {item.operation.operation} · {item.state}
             {"location_id" in item.operation
               ? ` · location ${item.operation.location_id}`
               : ` · album ${item.operation.job_id}, plan ${item.operation.plan_version}`}
@@ -79,7 +99,7 @@ export function WorkerRequests({ status, job }: { status: WorkerStatus; job?: nu
               </Button>
             </div>
           )}
-        </div>
+        </Subcard>
       ))}
       <p>
         Resolve saved decisions before retrying. Dismissal releases queue capacity; it does not
@@ -101,6 +121,6 @@ export function WorkerRequests({ status, job }: { status: WorkerStatus; job?: nu
           Next worker requests
         </Button>
       </div>
-    </section>
+    </HeaderCard>
   );
 }

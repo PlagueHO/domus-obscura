@@ -58,27 +58,24 @@ export function RootAvailability({ id }: { id: number }) {
             })
           }
         >
-          {command.busy ? "Checking root…" : "Check root availability"}
+          {command.busy ? "Checking folder…" : "Check folder access"}
         </Button>
         <span role="status">
           {command.busy
-            ? "Checking the saved root binding…"
+            ? "Checking the folder…"
             : checked
-              ? "The bound root was available on the last check."
-              : "Root availability is not confirmed."}
+              ? "Domus opened the folder on the last check."
+              : "Folder access is not confirmed."}
         </span>
       </div>
       <Alert error={command.error} />
       {Boolean(command.error) && (
         <p className="warning">
-          The root could not be verified. It can be offline, inaccessible or changed. The saved
-          index remains available. This error does not confirm that media is absent.
+          Domus could not open the folder. It can be offline or changed. Your saved music list is
+          still available. This does not mean that music is missing.
         </p>
       )}
-      <p className="muted">
-        This explicit check opens only the configured root. It does not scan folders, update
-        coverage or change files. A successful check does not authorize a later write.
-      </p>
+      <p className="muted">This check does not scan or change files.</p>
     </section>
   );
 }
