@@ -486,14 +486,130 @@ test("library folder settings keep manual primary-led scans and backup checks av
     page.getByText("No path, type or size differences on this page.", { exact: false }),
   ).toBeVisible();
   await page.screenshot({ path: test.info().outputPath("library-scans.png"), fullPage: true });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
-    true,
-  );
+  const checkFolder = page.getByRole("button", { name: "Check folder access" });
+  await expect(checkFolder).toHaveCount(0);
+  const libraries = page.getByRole("list", { name: "Libraries" }).getByRole("listitem");
+  const backupRow = libraries.filter({ hasText: "Backup library" });
+  await backupRow.getByRole("button", { name: "Last full scan completed" }).hover();
+  await expect(
+    backupRow.getByRole("group", { name: "Scan details" }).getByText("Files checked"),
+  ).toBeVisible();
+  await page.getByRole("heading", { name: "Library scans", level: 1 }).click();
+  const primaryRow = libraries.filter({ hasText: "Primary library" });
+  const statusTrigger = primaryRow.getByRole("button", { name: "Last full scan completed" });
+  const scanDetails = primaryRow.getByRole("group", { name: "Scan details" });
+  await expect(scanDetails).toBeHidden();
+  await statusTrigger.hover();
+  await expect(scanDetails.getByText("Files checked")).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("library-scans-details.png") });
+  await page.getByRole("heading", { name: "Library scans", level: 1 }).click();
+  await expect(scanDetails).toBeHidden();
+  await statusTrigger.focus();
+  await expect(scanDetails).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(scanDetails).toBeHidden();
+  const backupCheck = page.getByRole("region", { name: "Backup check", exact: true });
+  const backupDetails = backupCheck.getByRole("group", { name: "Backup details" });
+  await expect(backupDetails).toBeHidden();
+  await backupCheck.getByRole("button", { name: "Backup matches" }).hover();
+  await expect(backupDetails.getByText("Primary scanned")).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("backup-details.png") });
+  await page.getByRole("heading", { name: "Library scans", level: 1 }).click();
+  await expect(backupDetails).toBeHidden();
+  const refreshStatus = page.getByRole("button", { name: "Refresh scan status", exact: true });
+  // Hold the library reload to show that a refresh does not look like a policy lock.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/locations?limit=100", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await refreshStatus.click();
+  await expect(refreshStatus).toBeDisabled();
+  await expect(refreshStatus).toHaveAttribute("aria-busy", "true");
+  await expect(page.getByText("Scans locked by operator policy")).toHaveCount(0);
+  await expect(scan).toBeEnabled();
+  release();
+  await expect(refreshStatus).toBeEnabled();
+  await page.unroute("**/api/locations?limit=100");
+  await expect(page.getByRole("region", { name: "Background tasks" })).toHaveCount(0);
+  const scanCard = page.getByRole("region", { name: "Scan your library", exact: true });
+  const scheduleCard = page.getByRole("region", { name: "Scan schedule", exact: true });
+  for (const width of [375, 768, 1280, 1920]) {
+    await page.setViewportSize({ width, height: 1000 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    const scanBox = await scanCard.boundingBox();
+    const scheduleBox = await scheduleCard.boundingBox();
+    expect(scanBox).not.toBeNull();
+    expect(scheduleBox).not.toBeNull();
+    if (width >= 901) {
+      expect(scheduleBox!.x).toBeGreaterThan(scanBox!.x);
+      expect(scheduleBox!.y).toBe(scanBox!.y);
+    } else {
+      expect(scheduleBox!.y).toBeGreaterThanOrEqual(scanBox!.y + scanBox!.height);
+    }
+    if (width === 375 || width === 1920) {
+      await page.screenshot({
+        path: test.info().outputPath(`library-scans-${width}.png`),
+        fullPage: true,
+      });
+    }
+  }
   const folders = await (await page.request.get("/api/locations")).json();
   expect(folders.map((folder: { coverage: string }) => folder.coverage)).toEqual([
     "complete",
     "complete",
   ]);
+  // The fixture has no worker and matching libraries, so supply a failed scan and 50 differences.
+  await page.route("**/api/local/status", async (route) => {
+    const response = await route.fetch();
+    const worker = {
+      online: true,
+      stopping: false,
+      active_revision: null,
+      capacity: 8,
+      unfinished: 1,
+      active: 0,
+    };
+    await route.fulfill({ response, json: { ...(await response.json()), worker } });
+  });
+  await page.route("**/api/worker/requests?*", (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: 1,
+          operation: { operation: "scan_library", location_id: folders[0].id },
+          state: "failed",
+          last_error: "The folder is offline.",
+          configuration_binding: "fixture",
+        },
+      ],
+    }),
+  );
+  await page.route("**/library/comparison?*", async (route) => {
+    const response = await route.fetch();
+    const differences = new URL(route.request().url()).searchParams.get("after")
+      ? []
+      : Array.from({ length: 50 }, (_, index) => ({
+          path: `Album/${String(index).padStart(2, "0")}.flac`,
+          difference: "missing_in_backup",
+        }));
+    await route.fulfill({ response, json: { ...(await response.json()), differences } });
+  });
+  await page.reload();
+  await expect(page.getByText("A scan needs your attention")).toBeVisible();
+  await backupCheck.getByRole("button", { name: "Next page", exact: true }).click();
+  await expect(backupCheck.getByRole("listitem")).toHaveCount(0);
+  await expect(backupCheck.getByRole("button", { name: "Differences found" })).toBeVisible();
+  await expect(backupCheck.getByRole("button", { name: "Backup matches" })).toHaveCount(0);
+  await page.unrouteAll({ behavior: "wait" });
+  // The fixture server has no folder access route.
+  await page.route("**/api/locations/*/availability", (route) => route.fulfill({ status: 204 }));
+  await page.goto("/#/diagnostics");
+  await expect(checkFolder).toHaveCount(2);
+  await checkFolder.first().click();
+  await expect(page.getByText("Domus opened the folder on the last check.")).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("diagnostics.png"), fullPage: true });
 });
 
 async function openSelection(page: Page) {

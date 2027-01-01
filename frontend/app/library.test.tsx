@@ -62,10 +62,10 @@ beforeEach(() => vi.mocked(useResource).mockReset());
 describe("read-only library", () => {
   it("requires an explicit root check and does not equate indexed coverage with reachability", () => {
     const markup = renderToStaticMarkup(<RootAvailability id={1} />);
-    expect(markup).toContain("Check root availability");
-    expect(markup).toContain("Root availability is not confirmed");
-    expect(markup).toContain("does not scan folders");
-    expect(markup).not.toContain("was available on the last check");
+    expect(markup).toContain("Check folder access");
+    expect(markup).toContain("Folder access is not confirmed");
+    expect(markup).toContain("does not scan or change files");
+    expect(markup).not.toContain("opened the folder on the last check");
   });
   it("uses library identifiers, not native path rules, for folder navigation", () => {
     expect(parentFolder("Artist/Album")).toBe("Artist");

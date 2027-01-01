@@ -41,6 +41,20 @@ describe("library setup", () => {
     expect(markup).not.toContain("<strong>storage-root:");
   });
 
+  it("lists the primary library first with a named status icon", () => {
+    const markup = renderToStaticMarkup(
+      <LibraryFolderList
+        locations={[
+          { ...primary, id: 2, kind: "backup", coverage: "incomplete", observed_at: null },
+          primary,
+        ]}
+      />,
+    );
+    expect(markup.indexOf("Primary library")).toBeLessThan(markup.indexOf("Backup library"));
+    expect(markup).toContain('title="Scanned"');
+    expect(markup).toContain('title="Needs attention"');
+  });
+
   it("registers only selected folders and offers no path field or separate backup scan", () => {
     const markup = renderToStaticMarkup(
       <LibraryFolderRegistration

@@ -23,9 +23,20 @@ Rules for every screen in `frontend/app`. Adapted from the M365 app-ui-starter p
 | Outlines  | Solid, shaded. Never dashed or dotted. No all-caps text.                          |
 | Blending  | Keep card tints faint (about 3% to 16%) and use outlines sparingly.               |
 
+## Place controls by how often people need them
+
+First ask if Domus can do the task itself. If it can, add no control. A rare function must add nothing to the normal view.
+
+| Need                      | Place                     |
+| ------------------------- | ------------------------- |
+| Most visits               | Visible on the page       |
+| Sometimes                 | Header icon or HoverPanel |
+| Only when something fails | With the problem message  |
+| Rare or technical         | Diagnostics page          |
+
 ## Vocabulary
 
-`Button`, `Card`, `HeaderCard`, `Subcard`, `InsetSubcard`, `Alert`, `Notice`, `SavedError`, `Empty`, `EmptyState`, `LoadingState`, `Badge`, `StatusBadge`, `SettingsRow`, `TextField`, `StatTile`, `Check`, `Pager`, `Cover`, `FolderPicker`. Reuse these primitives first. Add a primitive and a Component library example only when they solve a repeated need that existing primitives do not meet.
+`Button`, `Card`, `HeaderCard`, `Subcard`, `InsetSubcard`, `Alert`, `Notice`, `SavedError`, `Empty`, `EmptyState`, `LoadingState`, `Badge`, `StatusBadge`, `SettingsRow`, `TextField`, `StatTile`, `QueueCapacity`, `Check`, `Pager`, `Cover`, `FolderPicker`. Reuse these primitives first. Add a primitive and a Component library example only when they solve a repeated need that existing primitives do not meet.
 
 - Page: a compact heading with its actions, then content. One system font for headings. Refresh is a round icon button.
 - Navigation: Music shows Download, Library, Recovery, Library scans, Artist photos and Decisions. Component library has no link; open `#/components`. At 700px and less, a bottom bar replaces the sidebar with Download, Library, Manage, Settings and Account. Manage opens a menu that also holds Diagnostics.
@@ -38,11 +49,14 @@ Rules for every screen in `frontend/app`. Adapted from the M365 app-ui-starter p
 - The Library file view uses the Library hero with the song title, then shelves for song tags (violet), audio (coral) and file (amber). Each value is a tile. Files that are not audio show only the file shelf.
 - Letter index: a long name list in first-letter groups with a letter selector on the right. The selector stays visible during scrolling and disables letters with no items. Resolve letter jumps, group counts and rows from the same saved-index read. Use it for All artists and All albums only, and only for more than 24 items.
 - HeaderCard: title, optional actions, optional body. Header-only when no children.
-- HeaderIconAction: a compact, outlined header control with a tooltip and accessible name. Use a link for navigation and a button for commands.
+- HeaderIconAction: a compact, outlined header control with a tooltip and accessible name. Use a link for navigation and a button for commands. While a command runs, set `busy`: the button shows a spinner and is disabled. Do not add a short-lived loading line to the card. Keep current content on screen during a refresh.
+- HoverPanel: short, secondary details that open from underlined status text on hover, focus or tap. It closes with Escape, an outside click, or when the pointer leaves. Keep problems that need action visible outside the panel.
 - Subcard: a compact header and optional action inside a parent card. Use compact text buttons or `HeaderIconAction` in its header. Keep headers at least as tall as one with an icon action, including when there are no actions. Use CompactTable for dense rows with aligned columns and one shared outline.
 - InsetSubcard: a bordered container with its title in the top border and no header actions. Use its fieldset form for related controls, and its section form for other content.
 - Button: use `small`, `medium` or `large` widths to align peer actions. The standard minimum height is 36px. Buttons in subcard headers use the compact header-action height. The optional icon sits on the left. A busy button keeps its label and replaces the icon with a spinner. Reduced motion stops the spin.
 - SettingsRow: keep the caption and subtitle on the left and the control on the right at all widths. Use `wide` only for controls that need more room, such as paths and templates. Wide rows put the control between the caption and subtitle. Spread the attributes from the row onto the form control to associate its label and description.
+- SettingsRow can also present a related read-only property and value. Use this for concise dynamic information instead of burying values in prose.
+- QueueCapacity uses a meter and readable used/total text for numerical queue or capacity status. Use it whenever a simple visual bar improves understanding.
 - TextField: use `note` for help below a text input. Keep the note within the input width and associate it with the input.
 - Switch: use for on or off settings. Keep the label visible in the settings row. The switch changes the form draft; the form still controls when changes are saved.
 - System Settings opens in a centered, fixed-width modal that uses 75% of the window height. The settings and folder picker dialogs use the shared `--modal-shadow` to separate them from the page. A full-width gradient band holds the settings title and Close settings button. The sidebar and content scroll separately. On narrow screens, the section picker stays above the scrollable content. Close the modal with Escape or the Close settings button.
@@ -82,6 +96,7 @@ Rules for every screen in `frontend/app`. Adapted from the M365 app-ui-starter p
 ## Checklist
 
 - [ ] Uses the vocabulary and tokens only
+- [ ] Rare and technical controls are off the main view
 - [ ] One h1, landmarks, visible focus, labels on inputs
 - [ ] Empty, loading and error states designed
 - [ ] No overflow at 375px, no clipped text

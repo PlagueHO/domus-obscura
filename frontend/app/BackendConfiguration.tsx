@@ -15,6 +15,9 @@ import {
   Subcard,
 } from "./components/ui";
 import { Icon } from "./components/Media";
+import type { Location } from "../src/generated/Location";
+import { RootAvailability } from "./Library";
+import { libraryFolder, libraryRole } from "./LibrarySetup";
 import { SoulseekAccount } from "./SoulseekAccount";
 import { ArtistPhotoBindings } from "./ArtistPhotoBindings";
 import { MusicSearchSettings } from "./MusicSearchSettings";
@@ -302,7 +305,7 @@ export function BackendConfiguration({
   );
 }
 
-export function DiagnosticsPage() {
+export function DiagnosticsPage({ locations = [] }: { locations?: Location[] }) {
   const resource = useResource(
     (signal) => request<BackendConfigurationState>("/api/system/configuration", { signal }),
     "backend-configuration",
@@ -321,6 +324,17 @@ export function DiagnosticsPage() {
       <Button variant="secondary" disabled={resource.loading} onClick={resource.refresh}>
         Refresh diagnostics
       </Button>
+      {locations.length > 0 && (
+        <HeaderCard title="Library folders">
+          {locations.map((location) => (
+            <section key={location.id}>
+              <h3>{libraryRole(location)}</h3>
+              <p className="muted">{libraryFolder(location)}</p>
+              <RootAvailability id={location.id} />
+            </section>
+          ))}
+        </HeaderCard>
+      )}
       {state && (
         <>
           <HeaderCard title="Configuration revisions">
